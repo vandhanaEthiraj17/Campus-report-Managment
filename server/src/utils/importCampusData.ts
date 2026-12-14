@@ -131,15 +131,44 @@ export const importCampusData = async () => {
       }
     }
 
+    // 3. Process Authorized Campus Technicians & Maintenance Staff
+    const authorizedStaffMembers = [
+      { id: 'STAFF-ELEC-001', name: 'Robert Miles', dept: 'Electrical Maintenance', phone: '+91 9123456792' },
+      { id: 'STAFF-PLUMB-001', name: 'Michael Scott', dept: 'Plumbing Unit', phone: '+91 9123456793' },
+      { id: 'STAFF-IT-001', name: 'David Chen', dept: 'IT & Multimedia Support', phone: '+91 9123456794' },
+      { id: 'STAFF-CIVIL-001', name: 'Rajesh Sharma', dept: 'Civil & Furniture', phone: '+91 9123456795' },
+      { id: 'STAFF-HVAC-001', name: 'Ahmed Khan', dept: 'HVAC Services', phone: '+91 9123456796' },
+      { id: 'STAFF-SAN-001', name: 'Anita Roy', dept: 'Sanitation Team', phone: '+91 9123456797' },
+    ];
+
+    let staffCount = 0;
+    for (const staff of authorizedStaffMembers) {
+      await ApprovedCampusMember.findOneAndUpdate(
+        { identifier: staff.id },
+        {
+          name: staff.name,
+          identifier: staff.id,
+          identifierType: 'STAFF',
+          staffId: staff.id,
+          department: staff.dept,
+          phone: staff.phone,
+          role: 'STAFF',
+        },
+        { upsert: true, new: true }
+      );
+      staffCount++;
+    }
+
     console.log(`\n====================================================`);
     console.log(`[Import] EXCEL DATA IMPORT SUMMARY`);
     console.log(`====================================================`);
-    console.log(`Student records imported: ${studentCount}`);
-    console.log(`Faculty records imported: ${facultyCount}`);
-    console.log(`Total records imported:   ${studentCount + facultyCount}`);
+    console.log(`Student records imported:     ${studentCount}`);
+    console.log(`Faculty records imported:     ${facultyCount}`);
+    console.log(`Staff/Tech records imported:  ${staffCount}`);
+    console.log(`Total approved records:       ${studentCount + facultyCount + staffCount}`);
     console.log(`====================================================\n`);
 
-    return { studentCount, facultyCount };
+    return { studentCount, facultyCount, staffCount };
   } catch (error) {
     console.error('[Import] Error importing campus data:', error);
     throw error;

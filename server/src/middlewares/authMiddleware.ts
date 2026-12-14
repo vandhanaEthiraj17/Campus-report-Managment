@@ -29,10 +29,20 @@ export const getJwtSecret = (): string => {
 };
 
 export const authenticateToken = async (req: AuthRequest, res: Response, next: NextFunction): Promise<void> => {
-  const authHeader = req.headers['authorization'];
-  const token = authHeader && authHeader.split(' ')[1];
+  const rawHeader = (req.headers['authorization'] || (req.headers as any)['Authorization']) as string | undefined;
+  let token: string | undefined;
 
-  if (!token) {
+  if (rawHeader) {
+    if (rawHeader.toLowerCase().startsWith('bearer ')) {
+      token = rawHeader.slice(7).trim();
+    } else {
+      token = rawHeader.trim();
+    }
+  } else if (req.query && req.query.token) {
+    token = String(req.query.token).trim();
+  }
+
+  if (!token || token === 'null' || token === 'undefined' || token === 'Bearer') {
     res.status(401).json({ message: 'Authentication required. No token provided.' });
     return;
   }

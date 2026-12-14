@@ -10,8 +10,10 @@ import { useAuth } from '../../context/AuthContext';
 import { connectSocket } from '../../services/socket';
 import { 
   Plus, Search, Filter, AlertCircle, Clock, CheckCircle2, ShieldCheck, 
-  Menu, Building2, Bell, Check, LogOut
+  Menu, Building2, Bell, Check, LogOut, X
 } from 'lucide-react';
+
+export type MyComplaintsFilter = 'all' | 'active' | 'resolved' | 'closed';
 
 export const StudentDashboard: React.FC = () => {
   const { user, logout } = useAuth();
@@ -26,6 +28,13 @@ export const StudentDashboard: React.FC = () => {
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedStatus, setSelectedStatus] = useState('');
   const [selectedType, setSelectedType] = useState<'all' | 'named' | 'anonymous'>('all');
+
+  // My Complaints Filter & Search State
+  const [myComplaintsFilter, setMyComplaintsFilter] = useState<MyComplaintsFilter>('all');
+  const [mySearchTerm, setMySearchTerm] = useState('');
+
+  // Notifications State
+  const [readNotifIds, setReadNotifIds] = useState<string[]>([]);
 
   // Modals
   const [isNewModalOpen, setIsNewModalOpen] = useState(false);
@@ -72,6 +81,62 @@ export const StudentDashboard: React.FC = () => {
     };
   }, [selectedStatus, selectedType]);
 
+  // Synchronize routing and query parameters with browser URL
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const viewParam = params.get('view') as StudentNavView | null;
+    const statusParam = params.get('status') as MyComplaintsFilter | null;
+    if (viewParam && ['overview', 'my-complaints', 'notifications', 'profile'].includes(viewParam)) {
+      setCurrentNavView(viewParam);
+    }
+    if (statusParam && ['all', 'active', 'resolved', 'closed'].includes(statusParam)) {
+      setMyComplaintsFilter(statusParam);
+    }
+  }, []);
+
+  useEffect(() => {
+    const handlePopState = () => {
+      const params = new URLSearchParams(window.location.search);
+      const viewParam = params.get('view') as StudentNavView | null;
+      const statusParam = params.get('status') as MyComplaintsFilter | null;
+      if (viewParam && ['overview', 'my-complaints', 'notifications', 'profile'].includes(viewParam)) {
+        setCurrentNavView(viewParam);
+      } else {
+        setCurrentNavView('overview');
+      }
+      if (statusParam && ['all', 'active', 'resolved', 'closed'].includes(statusParam)) {
+        setMyComplaintsFilter(statusParam);
+      } else {
+        setMyComplaintsFilter('all');
+      }
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
+
+  const handleSelectNavView = (view: StudentNavView) => {
+    setCurrentNavView(view);
+    const url = new URL(window.location.href);
+    url.searchParams.set('view', view);
+    if (view !== 'my-complaints') {
+      url.searchParams.delete('status');
+    }
+    window.history.pushState({}, '', url.toString());
+  };
+
+  const navigateToMyComplaints = (filter: MyComplaintsFilter = 'all') => {
+    setMyComplaintsFilter(filter);
+    setCurrentNavView('my-complaints');
+    const url = new URL(window.location.href);
+    url.searchParams.set('view', 'my-complaints');
+    if (filter !== 'all') {
+      url.searchParams.set('status', filter);
+    } else {
+      url.searchParams.delete('status');
+    }
+    window.history.pushState({}, '', url.toString());
+  };
+
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     fetchComplaints();
@@ -87,12 +152,6 @@ export const StudentDashboard: React.FC = () => {
     }
   };
 
-  // Metrics
-  const totalReported = complaints.length;
-  const inProgressCount = complaints.filter((c) => ['Reported', 'Assigned', 'Accepted', 'In Progress'].includes(c.status)).length;
-  const pendingVerifyCount = complaints.filter((c) => c.status === 'Resolved').length;
-  const closedCount = complaints.filter((c) => c.status === 'Closed').length;
-
   // Filter complaints for "My Complaints" view
   const myComplaints = complaints.filter((c) => {
     if (!user) return false;
@@ -106,47 +165,114 @@ export const StudentDashboard: React.FC = () => {
     );
   });
 
-  // Mock Notifications for Student Portal
-  const studentNotifications = [
-    {
-      id: 'notif-1',
-      ticketId: 'CMP-2026-3558',
-      title: 'Technician Assigned to Fan Issue',
-      time: '25 mins ago',
-      desc: 'Electrical Maintenance staff has been dispatched to Room 101.',
-      status: 'Assigned',
-      unread: true,
-    },
-    {
-      id: 'notif-2',
-      ticketId: 'CMP-2026-7900',
-      title: 'Work In Progress: Corridor Lighting',
-      time: '1 hour ago',
-      desc: 'Repair work commenced on site for 2nd Floor Corridor Ceiling Fan.',
-      status: 'In Progress',
-      unread: true,
-    },
-    {
-      id: 'notif-3',
-      ticketId: 'CMP-2026-7269',
-      title: 'Washroom Repair Verified & Closed',
-      time: 'Yesterday',
-      desc: 'The plumbing repair in Washroom East Wing has been inspected and verified.',
-      status: 'Closed',
-      unread: false,
-    },
-  ];
+  // Metrics specifically aligned with the logged-in student's issues
+  const myTotalCount = myComplaints.length;
+  const myActiveCount = myComplaints.filter((c) =>
+    ['Reported', 'Assigned', 'Accepted', 'In Progress', 'Escalated'].includes(c.status)
+  ).length;
+  const myPendingVerifyCount = myComplaints.filter((c) => c.status === 'Resolved').length;
+  const myClosedCount = myComplaints.filter((c) => ['Closed', 'Verified'].includes(c.status)).length;
+
+  // Filtered complaints displayed in "My Complaints" view
+  const filteredMyComplaints = myComplaints.filter((c) => {
+    if (myComplaintsFilter === 'active') {
+      if (!['Reported', 'Assigned', 'Accepted', 'In Progress', 'Escalated'].includes(c.status)) return false;
+    } else if (myComplaintsFilter === 'resolved') {
+      if (c.status !== 'Resolved') return false;
+    } else if (myComplaintsFilter === 'closed') {
+      if (!['Closed', 'Verified'].includes(c.status)) return false;
+    }
+
+    if (mySearchTerm.trim()) {
+      const q = mySearchTerm.toLowerCase();
+      const matchTitle = c.title.toLowerCase().includes(q);
+      const matchTicket = c.ticketId.toLowerCase().includes(q);
+      const matchRoom = (c.locationRoom || '').toLowerCase().includes(q);
+      const matchDesc = (c.description || '').toLowerCase().includes(q);
+      if (!matchTitle && !matchTicket && !matchRoom && !matchDesc) return false;
+    }
+    return true;
+  });
+
+  // Dynamic Real-time Notifications for Student & Faculty Portal
+  const dynamicNotifications = React.useMemo(() => {
+    const sourceList = myComplaints.length > 0 ? myComplaints : complaints.slice(0, 8);
+
+    return sourceList.map((c) => {
+      let title = `Update on ${c.title}`;
+      let desc = `Ticket ${c.ticketId} is currently ${c.status}.`;
+      let unread = c.status !== 'Closed';
+
+      if (c.isEmergency || c.emergencyAlertSent) {
+        title = `🚨 Emergency Protocol Active: ${c.title}`;
+        desc = `Emergency safety protocol active for ${c.campusFacility || 'Campus Zone'}, Room: ${c.locationRoom || 'Site'}. Authorities notified.`;
+      } else if (c.status === 'Assigned') {
+        title = `Technician Assigned to ${c.title}`;
+        desc = `${c.assignedDepartment || 'Maintenance department'} technician assigned to ${c.locationRoom || c.campusFacility || 'site'}.`;
+      } else if (c.status === 'In Progress' || c.status === 'Accepted') {
+        title = `Work In Progress: ${c.title}`;
+        desc = `Active repair work underway at ${c.locationRoom || c.campusFacility || 'site'}.`;
+      } else if (c.status === 'Resolved') {
+        title = `Repair Completed: ${c.title}`;
+        desc = `Maintenance work is complete. Please inspect the repair and submit verification.`;
+      } else if (c.status === 'Closed' || c.status === 'Verified') {
+        title = `Repair Verified & Closed: ${c.title}`;
+        desc = `The repair for ${c.locationRoom || c.campusFacility || 'site'} has been verified and ticket closed.`;
+        unread = false;
+      } else {
+        title = `Complaint Registered: ${c.title}`;
+        desc = `Ticket recorded in ${c.campusFacility || 'Campus Facility'}. Awaiting departmental review.`;
+      }
+
+      const diffMs = Date.now() - new Date(c.updatedAt || c.createdAt).getTime();
+      const diffMins = Math.floor(diffMs / 60000);
+      let timeAgo = 'Just now';
+      if (diffMins >= 1 && diffMins < 60) timeAgo = `${diffMins} mins ago`;
+      else if (diffMins >= 60 && diffMins < 1440) {
+        const hours = Math.floor(diffMins / 60);
+        timeAgo = `${hours} hour${hours > 1 ? 's' : ''} ago`;
+      } else if (diffMins >= 1440) {
+        const days = Math.floor(diffMins / 1440);
+        timeAgo = `${days} day${days > 1 ? 's' : ''} ago`;
+      }
+
+      return {
+        id: `notif-${c._id}`,
+        complaintId: c._id,
+        ticketId: c.ticketId,
+        title,
+        desc,
+        time: timeAgo,
+        status: c.status,
+        isEmergency: Boolean(c.isEmergency || c.emergencyAlertSent),
+        unread: !readNotifIds.includes(c._id) && unread,
+      };
+    });
+  }, [myComplaints, complaints, readNotifIds]);
+
+  const unreadNotifCount = dynamicNotifications.filter((n) => n.unread).length;
+
+  const handleOpenNotificationTicket = (notif: { complaintId: string; ticketId: string }) => {
+    if (!readNotifIds.includes(notif.complaintId)) {
+      setReadNotifIds((prev) => [...prev, notif.complaintId]);
+    }
+    setSelectedComplaintId(notif.complaintId || notif.ticketId);
+  };
+
+  const markAllNotifsAsRead = () => {
+    setReadNotifIds(dynamicNotifications.map((n) => n.complaintId));
+  };
 
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col md:flex-row relative overflow-x-hidden">
       {/* 1. Left Sidebar Navigation (Desktop Fixed + Mobile Overlay) */}
       <StudentSidebar
         currentView={currentNavView}
-        onSelectView={setCurrentNavView}
+        onSelectView={handleSelectNavView}
         onOpenReportModal={() => setIsNewModalOpen(true)}
         isMobileMenuOpen={isMobileMenuOpen}
         setIsMobileMenuOpen={setIsMobileMenuOpen}
-        notificationCount={3}
+        notificationCount={unreadNotifCount}
       />
 
       {/* 2. Main Content Area */}
@@ -216,15 +342,67 @@ export const StudentDashboard: React.FC = () => {
                   className="z-10 px-5 py-3 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white font-semibold text-xs shadow-xl shadow-blue-500/20 flex items-center gap-2 transition-all hover:scale-105 cursor-pointer shrink-0"
                 >
                   <Plus className="h-4 w-4" />
-                  Report New Campus Issue
+                  {user?.role === 'FACULTY' ? 'Report Classroom / Lab Issue' : 'Report New Campus Issue'}
                 </button>
               </div>
+
+              {/* Faculty Department Infrastructure & Equipment Hub (Visible to Faculty Persona) */}
+              {user?.role === 'FACULTY' && (
+                <div className="p-5 rounded-2xl bg-gradient-to-br from-indigo-900 via-slate-900 to-blue-950 text-white border border-indigo-700/40 shadow-xl space-y-4">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-indigo-800/60 pb-3">
+                    <div className="space-y-0.5">
+                      <div className="flex items-center gap-2">
+                        <span className="text-[10px] font-bold uppercase tracking-wider bg-indigo-500/30 text-indigo-200 border border-indigo-400/30 px-2 py-0.5 rounded-full">
+                          Faculty Priority Escalation Active
+                        </span>
+                        <span className="text-[11px] text-indigo-300 font-medium">
+                          Dept: {user?.department || 'Computer Science & Engineering'}
+                        </span>
+                      </div>
+                      <h3 className="text-base font-bold font-outfit text-white">
+                        Academic Department Facility & Equipment Hub
+                      </h3>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setIsNewModalOpen(true)}
+                      className="px-4 py-2 rounded-xl bg-indigo-500 hover:bg-indigo-400 text-white font-bold text-xs shadow-lg shadow-indigo-500/30 transition-all flex items-center gap-1.5 cursor-pointer shrink-0"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      Priority Faculty Escalation
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 text-xs">
+                    <div className="p-3 rounded-xl bg-white/5 border border-white/10 space-y-1">
+                      <p className="text-[10px] text-indigo-300 font-bold uppercase">Smart Classrooms</p>
+                      <p className="text-sm font-bold text-white">Room 101, 204, 301</p>
+                      <p className="text-[10px] text-emerald-400 font-medium">All Projectors Operational</p>
+                    </div>
+                    <div className="p-3 rounded-xl bg-white/5 border border-white/10 space-y-1">
+                      <p className="text-[10px] text-indigo-300 font-bold uppercase">Computing Facilities</p>
+                      <p className="text-sm font-bold text-white">Lab 1 & Multimedia Lab</p>
+                      <p className="text-[10px] text-emerald-400 font-medium">High-Speed LAN 99.8%</p>
+                    </div>
+                    <div className="p-3 rounded-xl bg-white/5 border border-white/10 space-y-1">
+                      <p className="text-[10px] text-indigo-300 font-bold uppercase">Auditorium / AV</p>
+                      <p className="text-sm font-bold text-white">Seminar Hall A</p>
+                      <p className="text-[10px] text-blue-300 font-medium">Sound System Verified</p>
+                    </div>
+                    <div className="p-3 rounded-xl bg-white/5 border border-white/10 space-y-1">
+                      <p className="text-[10px] text-indigo-300 font-bold uppercase">Faculty Response SLA</p>
+                      <p className="text-sm font-bold text-white">Guaranteed &lt; 12 Hours</p>
+                      <p className="text-[10px] text-amber-300 font-medium">Dean Office Notified</p>
+                    </div>
+                  </div>
+                </div>
+              )}
 
               {/* Campus Facility & Infrastructure Visual Cards */}
               <div>
                 <div className="flex items-center justify-between mb-3">
                   <h2 className="text-xs font-bold text-slate-500 uppercase tracking-wider">
-                    Campus Infrastructure & Facilities Monitored
+                    {user?.role === 'FACULTY' ? 'Academic Infrastructure Monitored' : 'Campus Infrastructure & Facilities Monitored'}
                   </h2>
                   <span className="text-[11px] text-blue-600 font-semibold">Live Status Active</span>
                 </div>
@@ -321,47 +499,87 @@ export const StudentDashboard: React.FC = () => {
                 </div>
               </div>
 
-              {/* Quick Stat Cards Strip */}
-              <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-                <div className="glass-card rounded-xl p-4 border border-slate-200 flex items-center gap-3">
-                  <div className="h-10 w-10 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center border border-blue-200">
-                    <AlertCircle className="h-5 w-5" />
+              {/* Quick Stat Cards Strip (Clickable Navigation to My Complaints) */}
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-4" role="region" aria-label="Complaint Statistics Navigation">
+                <button
+                  type="button"
+                  onClick={() => navigateToMyComplaints('all')}
+                  aria-label={`Total My Issues: ${myTotalCount} tickets. Click to view all.`}
+                  className="glass-card rounded-xl p-4 border border-slate-200 flex items-center justify-between text-left hover:border-blue-400 hover:shadow-md hover:-translate-y-0.5 active:translate-y-0 transition-all cursor-pointer group focus:outline-hidden focus:ring-2 focus:ring-blue-500"
+                >
+                  <div className="flex items-center gap-3">
+                    <div className="h-10 w-10 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center border border-blue-200 group-hover:scale-110 transition-transform">
+                      <AlertCircle className="h-5 w-5" />
+                    </div>
+                    <div>
+                      <p className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Total My Issues</p>
+                      <p className="text-xl font-bold text-slate-800 font-outfit">{myTotalCount}</p>
+                    </div>
                   </div>
-                  <div>
-                    <p className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Total My Issues</p>
-                    <p className="text-xl font-bold text-slate-800 font-outfit">{totalReported}</p>
-                  </div>
-                </div>
+                  <span className="text-slate-300 group-hover:text-blue-600 group-hover:translate-x-1 transition-all text-xs font-bold hidden sm:inline">
+                    →
+                  </span>
+                </button>
 
-                <div className="glass-card rounded-xl p-4 border border-slate-200 flex items-center gap-3">
-                  <div className="h-10 w-10 rounded-xl bg-amber-50 text-amber-700 flex items-center justify-center border border-amber-200">
-                    <Clock className="h-5 w-5" />
+                <button
+                  type="button"
+                  onClick={() => navigateToMyComplaints('active')}
+                  aria-label={`Active Repairs: ${myActiveCount} tickets. Click to view.`}
+                  className="glass-card rounded-xl p-4 border border-slate-200 flex items-center justify-between text-left hover:border-amber-400 hover:shadow-md hover:-translate-y-0.5 active:translate-y-0 transition-all cursor-pointer group focus:outline-hidden focus:ring-2 focus:ring-amber-500"
+                >
+                  <div className="flex items-center gap-3">
+                    <div className="h-10 w-10 rounded-xl bg-amber-50 text-amber-700 flex items-center justify-center border border-amber-200 group-hover:scale-110 transition-transform">
+                      <Clock className="h-5 w-5" />
+                    </div>
+                    <div>
+                      <p className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Active Repairs</p>
+                      <p className="text-xl font-bold text-slate-800 font-outfit">{myActiveCount}</p>
+                    </div>
                   </div>
-                  <div>
-                    <p className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Active Repairs</p>
-                    <p className="text-xl font-bold text-slate-800 font-outfit">{inProgressCount}</p>
-                  </div>
-                </div>
+                  <span className="text-slate-300 group-hover:text-amber-600 group-hover:translate-x-1 transition-all text-xs font-bold hidden sm:inline">
+                    →
+                  </span>
+                </button>
 
-                <div className="glass-card rounded-xl p-4 border border-slate-200 flex items-center gap-3">
-                  <div className="h-10 w-10 rounded-xl bg-teal-50 text-teal-700 flex items-center justify-center border border-teal-200">
-                    <CheckCircle2 className="h-5 w-5" />
+                <button
+                  type="button"
+                  onClick={() => navigateToMyComplaints('resolved')}
+                  aria-label={`Pending Verification: ${myPendingVerifyCount} tickets. Click to view.`}
+                  className="glass-card rounded-xl p-4 border border-slate-200 flex items-center justify-between text-left hover:border-teal-400 hover:shadow-md hover:-translate-y-0.5 active:translate-y-0 transition-all cursor-pointer group focus:outline-hidden focus:ring-2 focus:ring-teal-500"
+                >
+                  <div className="flex items-center gap-3">
+                    <div className="h-10 w-10 rounded-xl bg-teal-50 text-teal-700 flex items-center justify-center border border-teal-200 group-hover:scale-110 transition-transform">
+                      <CheckCircle2 className="h-5 w-5" />
+                    </div>
+                    <div>
+                      <p className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Pending Verification</p>
+                      <p className="text-xl font-bold text-teal-600 font-outfit">{myPendingVerifyCount}</p>
+                    </div>
                   </div>
-                  <div>
-                    <p className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Pending Verification</p>
-                    <p className="text-xl font-bold text-teal-600 font-outfit">{pendingVerifyCount}</p>
-                  </div>
-                </div>
+                  <span className="text-slate-300 group-hover:text-teal-600 group-hover:translate-x-1 transition-all text-xs font-bold hidden sm:inline">
+                    →
+                  </span>
+                </button>
 
-                <div className="glass-card rounded-xl p-4 border border-slate-200 flex items-center gap-3">
-                  <div className="h-10 w-10 rounded-xl bg-emerald-50 text-emerald-700 flex items-center justify-center border border-emerald-200">
-                    <ShieldCheck className="h-5 w-5" />
+                <button
+                  type="button"
+                  onClick={() => navigateToMyComplaints('closed')}
+                  aria-label={`Closed and Verified: ${myClosedCount} tickets. Click to view.`}
+                  className="glass-card rounded-xl p-4 border border-slate-200 flex items-center justify-between text-left hover:border-emerald-400 hover:shadow-md hover:-translate-y-0.5 active:translate-y-0 transition-all cursor-pointer group focus:outline-hidden focus:ring-2 focus:ring-emerald-500"
+                >
+                  <div className="flex items-center gap-3">
+                    <div className="h-10 w-10 rounded-xl bg-emerald-50 text-emerald-700 flex items-center justify-center border border-emerald-200 group-hover:scale-110 transition-transform">
+                      <ShieldCheck className="h-5 w-5" />
+                    </div>
+                    <div>
+                      <p className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Closed & Verified</p>
+                      <p className="text-xl font-bold text-emerald-650 font-outfit">{myClosedCount}</p>
+                    </div>
                   </div>
-                  <div>
-                    <p className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Closed & Verified</p>
-                    <p className="text-xl font-bold text-emerald-650 font-outfit">{closedCount}</p>
-                  </div>
-                </div>
+                  <span className="text-slate-300 group-hover:text-emerald-650 group-hover:translate-x-1 transition-all text-xs font-bold hidden sm:inline">
+                    →
+                  </span>
+                </button>
               </div>
 
               {/* Search & Filter Controls */}
@@ -483,25 +701,143 @@ export const StudentDashboard: React.FC = () => {
                 </button>
               </div>
 
-              {myComplaints.length === 0 ? (
+              {/* Status Filter Tabs Strip & Search */}
+              <div className="glass-card rounded-xl p-3 border border-slate-200 flex flex-col md:flex-row gap-3 items-stretch md:items-center justify-between">
+                <div className="flex items-center gap-1.5 overflow-x-auto pb-1 md:pb-0" role="tablist" aria-label="Status Filters">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={myComplaintsFilter === 'all'}
+                    onClick={() => navigateToMyComplaints('all')}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer whitespace-nowrap flex items-center gap-1.5 ${
+                      myComplaintsFilter === 'all'
+                        ? 'bg-blue-600 text-white shadow-xs'
+                        : 'text-slate-600 hover:bg-slate-100'
+                    }`}
+                  >
+                    <span>All</span>
+                    <span className={`text-[10px] px-1.5 py-0.2 rounded-full ${myComplaintsFilter === 'all' ? 'bg-blue-700 text-white' : 'bg-slate-200 text-slate-700'}`}>
+                      {myTotalCount}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={myComplaintsFilter === 'active'}
+                    onClick={() => navigateToMyComplaints('active')}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer whitespace-nowrap flex items-center gap-1.5 ${
+                      myComplaintsFilter === 'active'
+                        ? 'bg-amber-600 text-white shadow-xs'
+                        : 'text-slate-600 hover:bg-slate-100'
+                    }`}
+                  >
+                    <span>Active Repairs</span>
+                    <span className={`text-[10px] px-1.5 py-0.2 rounded-full ${myComplaintsFilter === 'active' ? 'bg-amber-700 text-white' : 'bg-slate-200 text-slate-700'}`}>
+                      {myActiveCount}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={myComplaintsFilter === 'resolved'}
+                    onClick={() => navigateToMyComplaints('resolved')}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer whitespace-nowrap flex items-center gap-1.5 ${
+                      myComplaintsFilter === 'resolved'
+                        ? 'bg-teal-600 text-white shadow-xs'
+                        : 'text-slate-600 hover:bg-slate-100'
+                    }`}
+                  >
+                    <span>Pending Verification</span>
+                    <span className={`text-[10px] px-1.5 py-0.2 rounded-full ${myComplaintsFilter === 'resolved' ? 'bg-teal-700 text-white' : 'bg-slate-200 text-slate-700'}`}>
+                      {myPendingVerifyCount}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={myComplaintsFilter === 'closed'}
+                    onClick={() => navigateToMyComplaints('closed')}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer whitespace-nowrap flex items-center gap-1.5 ${
+                      myComplaintsFilter === 'closed'
+                        ? 'bg-emerald-600 text-white shadow-xs'
+                        : 'text-slate-600 hover:bg-slate-100'
+                    }`}
+                  >
+                    <span>Closed & Verified</span>
+                    <span className={`text-[10px] px-1.5 py-0.2 rounded-full ${myComplaintsFilter === 'closed' ? 'bg-emerald-700 text-white' : 'bg-slate-200 text-slate-700'}`}>
+                      {myClosedCount}
+                    </span>
+                  </button>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <div className="relative flex-1 md:w-56">
+                    <Search className="absolute left-3 top-2.5 h-3.5 w-3.5 text-slate-400" />
+                    <input
+                      type="text"
+                      placeholder="Search my tickets..."
+                      value={mySearchTerm}
+                      onChange={(e) => setMySearchTerm(e.target.value)}
+                      className="glass-input w-full pl-8 pr-3 py-1.5 rounded-lg text-xs"
+                    />
+                  </div>
+
+                  {(myComplaintsFilter !== 'all' || mySearchTerm) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMySearchTerm('');
+                        navigateToMyComplaints('all');
+                      }}
+                      className="px-2.5 py-1.5 text-xs text-rose-600 hover:bg-rose-50 rounded-lg font-semibold flex items-center gap-1 cursor-pointer transition-colors shrink-0"
+                      title="Clear all filters"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                      <span>Clear</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {filteredMyComplaints.length === 0 ? (
                 <div className="glass-card rounded-2xl p-12 text-center border border-slate-200 space-y-3">
                   <div className="h-12 w-12 rounded-2xl bg-sky-50 text-blue-600 flex items-center justify-center mx-auto border border-blue-200">
                     <AlertCircle className="h-6 w-6" />
                   </div>
-                  <h3 className="text-base font-semibold text-slate-800">No Personal Tickets Yet</h3>
+                  <h3 className="text-base font-semibold text-slate-800">
+                    {myComplaints.length === 0
+                      ? 'No Personal Tickets Yet'
+                      : 'No Matching Complaints Found'}
+                  </h3>
                   <p className="text-xs text-slate-500 max-w-sm mx-auto">
-                    You have not submitted any complaints yet. When you report campus maintenance issues, they will appear here.
+                    {myComplaints.length === 0
+                      ? 'You have not submitted any complaints yet. When you report campus maintenance issues, they will appear here.'
+                      : `No complaints match the filter "${myComplaintsFilter !== 'all' ? myComplaintsFilter : 'search'}". You can reset your filter to view all tickets.`}
                   </p>
-                  <button
-                    onClick={() => setIsNewModalOpen(true)}
-                    className="px-4 py-2 rounded-xl bg-blue-600 text-white text-xs font-semibold hover:bg-blue-500 inline-block cursor-pointer"
-                  >
-                    Report First Issue
-                  </button>
+                  <div className="flex items-center justify-center gap-2 pt-1">
+                    {myComplaintsFilter !== 'all' && (
+                      <button
+                        type="button"
+                        onClick={() => navigateToMyComplaints('all')}
+                        className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold cursor-pointer"
+                      >
+                        Reset Filter
+                      </button>
+                    )}
+                    <button
+                      onClick={() => setIsNewModalOpen(true)}
+                      className="px-4 py-2 rounded-xl bg-blue-600 text-white text-xs font-semibold hover:bg-blue-500 inline-block cursor-pointer"
+                    >
+                      Report Issue
+                    </button>
+                  </div>
                 </div>
               ) : (
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-                  {myComplaints.map((comp) => (
+                  {filteredMyComplaints.map((comp) => (
                     <ComplaintCard
                       key={comp._id}
                       complaint={comp}
@@ -519,55 +855,89 @@ export const StudentDashboard: React.FC = () => {
           {/* ========================================================== */}
           {currentNavView === 'notifications' && (
             <div className="space-y-5 animate-in fade-in-50 duration-150">
-              <div className="border-b border-slate-200 pb-4">
-                <div className="flex items-center gap-2">
-                  <h1 className="text-xl font-bold text-slate-800 font-outfit">Notifications</h1>
-                  <span className="bg-sky-100 text-sky-700 text-xs font-bold px-2.5 py-0.5 rounded-full border border-sky-200">
-                    3 New
-                  </span>
+              <div className="border-b border-slate-200 pb-4 flex items-center justify-between flex-wrap gap-2">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <h1 className="text-xl font-bold text-slate-800 font-outfit">Notifications</h1>
+                    {unreadNotifCount > 0 && (
+                      <span className="bg-sky-100 text-sky-700 text-xs font-bold px-2.5 py-0.5 rounded-full border border-sky-200">
+                        {unreadNotifCount} New
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-xs text-slate-500 mt-0.5">Real-time status alerts for your reported campus tickets</p>
                 </div>
-                <p className="text-xs text-slate-500 mt-0.5">Real-time status alerts for your reported campus tickets</p>
+
+                {unreadNotifCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={markAllNotifsAsRead}
+                    className="text-xs font-bold text-blue-600 hover:text-blue-700 hover:underline cursor-pointer"
+                  >
+                    Mark all as read
+                  </button>
+                )}
               </div>
 
               <div className="space-y-3 max-w-3xl">
-                {studentNotifications.map((notif) => (
-                  <div
-                    key={notif.id}
-                    className={`glass-card rounded-2xl p-4 border transition-all hover:shadow-md cursor-pointer flex items-start justify-between gap-4 ${
-                      notif.unread ? 'border-sky-200 bg-sky-50/40' : 'border-slate-200'
-                    }`}
-                    onClick={() => {
-                      const match = complaints.find((c) => c.ticketId === notif.ticketId);
-                      if (match) setSelectedComplaintId(match._id);
-                    }}
-                  >
-                    <div className="flex items-start gap-3.5">
-                      <div className="h-10 w-10 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center border border-blue-200 shrink-0 mt-0.5">
-                        <Bell className="h-5 w-5" />
-                      </div>
-                      <div className="space-y-1">
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <span className="font-mono text-xs font-bold text-blue-600 bg-white px-2 py-0.5 rounded border border-blue-200">
-                            {notif.ticketId}
-                          </span>
-                          <span className="font-bold text-xs text-slate-800">{notif.title}</span>
-                          {notif.unread && (
-                            <span className="h-2 w-2 rounded-full bg-blue-600 animate-pulse" />
-                          )}
-                        </div>
-                        <p className="text-xs text-slate-600 leading-relaxed">{notif.desc}</p>
-                        <span className="text-[10px] text-slate-400 font-medium block">{notif.time}</span>
-                      </div>
-                    </div>
-
-                    <button
-                      type="button"
-                      className="text-xs font-semibold text-blue-600 hover:text-blue-700 hover:underline shrink-0 hidden sm:block"
-                    >
-                      View Ticket →
-                    </button>
+                {dynamicNotifications.length === 0 ? (
+                  <div className="glass-card rounded-2xl p-12 text-center border border-slate-200 space-y-3">
+                    <Bell className="mx-auto h-12 w-12 text-slate-350" />
+                    <h3 className="text-base font-semibold text-slate-800">No Notifications</h3>
+                    <p className="text-xs text-slate-500 max-w-sm mx-auto">
+                      You're all caught up! Updates regarding technician assignments and repair milestones will appear here.
+                    </p>
                   </div>
-                ))}
+                ) : (
+                  dynamicNotifications.map((notif) => (
+                    <div
+                      key={notif.id}
+                      className={`glass-card rounded-2xl p-4 border transition-all hover:shadow-md cursor-pointer flex items-start justify-between gap-4 group ${
+                        notif.unread ? 'border-sky-200 bg-sky-50/40' : 'border-slate-200'
+                      }`}
+                      onClick={() => handleOpenNotificationTicket(notif)}
+                    >
+                      <div className="flex items-start gap-3.5">
+                        <div className={`h-10 w-10 rounded-xl flex items-center justify-center border shrink-0 mt-0.5 ${
+                          notif.isEmergency
+                            ? 'bg-rose-50 text-rose-600 border-rose-200'
+                            : notif.status === 'Resolved'
+                            ? 'bg-teal-50 text-teal-600 border-teal-200'
+                            : notif.status === 'Closed' || notif.status === 'Verified'
+                            ? 'bg-emerald-50 text-emerald-600 border-emerald-200'
+                            : 'bg-blue-50 text-blue-600 border-blue-200'
+                        }`}>
+                          <Bell className="h-5 w-5" />
+                        </div>
+                        <div className="space-y-1">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="font-mono text-xs font-bold text-blue-600 bg-white px-2 py-0.5 rounded border border-blue-200">
+                              {notif.ticketId}
+                            </span>
+                            <span className="font-bold text-xs text-slate-800">{notif.title}</span>
+                            {notif.unread && (
+                              <span className="h-2 w-2 rounded-full bg-blue-600 animate-pulse" />
+                            )}
+                          </div>
+                          <p className="text-xs text-slate-600 leading-relaxed">{notif.desc}</p>
+                          <span className="text-[10px] text-slate-400 font-medium block">{notif.time}</span>
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleOpenNotificationTicket(notif);
+                        }}
+                        className="text-xs font-semibold text-blue-600 group-hover:text-blue-700 hover:underline shrink-0 hidden sm:flex items-center gap-1 cursor-pointer"
+                      >
+                        <span>View Ticket</span>
+                        <span>→</span>
+                      </button>
+                    </div>
+                  ))
+                )}
               </div>
             </div>
           )}
@@ -664,7 +1034,7 @@ export const StudentDashboard: React.FC = () => {
       {/* 3. Mobile Bottom Navigation Bar (Hidden on Desktop) */}
       <StudentBottomNav
         currentView={currentNavView}
-        onSelectView={setCurrentNavView}
+        onSelectView={handleSelectNavView}
         onOpenReportModal={() => setIsNewModalOpen(true)}
       />
 

@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import api from '../../services/api';
 import type { IComplaint, IAnalyticsOverview } from '../../types/index';
 import { ComplaintCard } from '../../components/complaints/ComplaintCard';
@@ -8,11 +9,14 @@ import { MaintenanceIntelligenceTab } from '../../components/admin/MaintenanceIn
 import { LifecycleSustainabilityTab } from '../../components/admin/LifecycleSustainabilityTab';
 import { EmergencyDashboardTab } from '../../components/admin/EmergencyDashboardTab';
 import { CampusLocationManagementTab } from '../../components/admin/CampusLocationManagementTab';
+import { WhatsAppNotificationTab } from '../../components/admin/WhatsAppNotificationTab';
+import { LiveComplaintAnalyticsTab } from '../../components/admin/LiveComplaintAnalyticsTab';
+import { NotificationHistoryTab } from '../../components/admin/NotificationHistoryTab';
 import { connectSocket } from '../../services/socket';
-import { Users, User, AlertCircle, Clock, CheckCircle2, AlertTriangle, TrendingUp, Wrench, Download, Plus, Search, FileText, Check, X, ShieldAlert, Shield, Mail, KeyRound, Phone, Briefcase, Lock, Package, Brain, Siren, MapPin } from 'lucide-react';
+import { Users, User, AlertCircle, Clock, CheckCircle2, AlertTriangle, TrendingUp, Wrench, Download, Plus, Search, FileText, Check, X, ShieldAlert, Shield, Mail, KeyRound, Phone, Briefcase, Lock, Package, Brain, Siren, MapPin, MessageSquare, BarChart3, Bell } from 'lucide-react';
 
 export const AdminDashboard: React.FC = () => {
-  const [activeTab, setActiveTab] = useState<'complaints' | 'emergency' | 'locations' | 'assets' | 'intelligence' | 'lifecycle' | 'users' | 'audit'>('complaints');
+  const [activeTab, setActiveTab] = useState<'complaints' | 'analytics' | 'emergency' | 'locations' | 'assets' | 'intelligence' | 'lifecycle' | 'whatsapp' | 'notifications' | 'users' | 'audit'>('complaints');
 
   // Original Admin Dashboard state
   const [analytics, setAnalytics] = useState<IAnalyticsOverview | null>(null);
@@ -22,6 +26,7 @@ export const AdminDashboard: React.FC = () => {
   const [filterDept, setFilterDept] = useState('');
   const [filterPriority, setFilterPriority] = useState('');
   const [filterType, setFilterType] = useState<'all' | 'named' | 'anonymous'>('all');
+  const [filterStatus, setFilterStatus] = useState('');
 
   // User Directory & Creation state
   const [users, setUsers] = useState<any[]>([]);
@@ -32,6 +37,24 @@ export const AdminDashboard: React.FC = () => {
   const [newUserEmail, setNewUserEmail] = useState('');
   const [newUserPassword, setNewUserPassword] = useState('');
   const [newUserRole, setNewUserRole] = useState<'FACULTY' | 'STAFF'>('FACULTY');
+
+  useEffect(() => {
+    if (!showCreateModal) return;
+    const originalOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setShowCreateModal(false);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+
+    return () => {
+      document.body.style.overflow = originalOverflow;
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [showCreateModal]);
   const [newUserDept, setNewUserDept] = useState('');
   const [newUserPhone, setNewUserPhone] = useState('');
 
@@ -49,6 +72,7 @@ export const AdminDashboard: React.FC = () => {
             department: filterDept || undefined,
             priority: filterPriority || undefined,
             type: filterType !== 'all' ? filterType : undefined,
+            status: filterStatus || undefined,
           },
         }),
       ]);
@@ -93,7 +117,49 @@ export const AdminDashboard: React.FC = () => {
     } else if (activeTab === 'audit') {
       fetchAuditLogs();
     }
-  }, [activeTab, filterDept, filterPriority, filterType]);
+  }, [activeTab, filterDept, filterPriority, filterType, filterStatus]);
+
+  // Synchronize admin tab and status filter with URL query parameter
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const tabParam = params.get('tab') as any;
+    const statusParam = params.get('status');
+    const validTabs = ['complaints', 'emergency', 'locations', 'assets', 'intelligence', 'lifecycle', 'whatsapp', 'users', 'audit'];
+    if (tabParam && validTabs.includes(tabParam)) {
+      setActiveTab(tabParam);
+    }
+    if (statusParam) {
+      setFilterStatus(statusParam);
+    }
+  }, []);
+
+  const handleSelectTab = (tab: 'complaints' | 'analytics' | 'emergency' | 'locations' | 'assets' | 'intelligence' | 'lifecycle' | 'whatsapp' | 'notifications' | 'users' | 'audit') => {
+    setActiveTab(tab);
+    const url = new URL(window.location.href);
+    url.searchParams.set('tab', tab);
+    window.history.pushState({}, '', url.toString());
+  };
+
+  const handleSetStatusFilter = (status: string) => {
+    setFilterStatus(status);
+    const url = new URL(window.location.href);
+    if (status) {
+      url.searchParams.set('status', status);
+    } else {
+      url.searchParams.delete('status');
+    }
+    window.history.pushState({}, '', url.toString());
+  };
+
+  const handleResetFilters = () => {
+    setFilterDept('');
+    setFilterPriority('');
+    setFilterType('all');
+    setFilterStatus('');
+    const url = new URL(window.location.href);
+    url.searchParams.delete('status');
+    window.history.pushState({}, '', url.toString());
+  };
 
   // Real-time updates via Socket.IO
   useEffect(() => {
@@ -255,7 +321,7 @@ export const AdminDashboard: React.FC = () => {
       {/* Tabs Navigation */}
       <div className="flex border-b border-slate-200 gap-6 text-xs font-bold uppercase tracking-wider px-1">
         <button
-          onClick={() => setActiveTab('complaints')}
+          onClick={() => handleSelectTab('complaints')}
           className={`pb-3 transition-colors cursor-pointer border-b-2 font-outfit ${
             activeTab === 'complaints'
               ? 'border-blue-600 text-blue-600'
@@ -265,7 +331,18 @@ export const AdminDashboard: React.FC = () => {
           Complaints & Dispatch
         </button>
         <button
-          onClick={() => setActiveTab('emergency')}
+          onClick={() => handleSelectTab('analytics')}
+          className={`pb-3 transition-colors cursor-pointer border-b-2 font-outfit flex items-center gap-1.5 ${
+            activeTab === 'analytics'
+              ? 'border-blue-600 text-blue-600 font-bold'
+              : 'border-transparent text-slate-500 hover:text-slate-800'
+          }`}
+        >
+          <BarChart3 className="h-3.5 w-3.5 text-blue-600" />
+          Live Analytics
+        </button>
+        <button
+          onClick={() => handleSelectTab('emergency')}
           className={`pb-3 transition-colors cursor-pointer border-b-2 font-outfit flex items-center gap-1.5 ${
             activeTab === 'emergency'
               ? 'border-rose-600 text-rose-600 font-bold'
@@ -276,7 +353,7 @@ export const AdminDashboard: React.FC = () => {
           Emergency & SOS
         </button>
         <button
-          onClick={() => setActiveTab('locations')}
+          onClick={() => handleSelectTab('locations')}
           className={`pb-3 transition-colors cursor-pointer border-b-2 font-outfit flex items-center gap-1.5 ${
             activeTab === 'locations'
               ? 'border-indigo-600 text-indigo-600'
@@ -287,7 +364,7 @@ export const AdminDashboard: React.FC = () => {
           Campus Locations
         </button>
         <button
-          onClick={() => setActiveTab('assets')}
+          onClick={() => handleSelectTab('assets')}
           className={`pb-3 transition-colors cursor-pointer border-b-2 font-outfit flex items-center gap-1.5 ${
             activeTab === 'assets'
               ? 'border-blue-600 text-blue-600'
@@ -298,7 +375,7 @@ export const AdminDashboard: React.FC = () => {
           Campus Assets & Maintenance
         </button>
         <button
-          onClick={() => setActiveTab('intelligence')}
+          onClick={() => handleSelectTab('intelligence')}
           className={`pb-3 transition-colors cursor-pointer border-b-2 font-outfit flex items-center gap-1.5 ${
             activeTab === 'intelligence'
               ? 'border-blue-600 text-blue-600'
@@ -309,7 +386,7 @@ export const AdminDashboard: React.FC = () => {
           Maintenance Intelligence
         </button>
         <button
-          onClick={() => setActiveTab('lifecycle')}
+          onClick={() => handleSelectTab('lifecycle')}
           className={`pb-3 transition-colors cursor-pointer border-b-2 font-outfit flex items-center gap-1.5 ${
             activeTab === 'lifecycle'
               ? 'border-blue-600 text-blue-600'
@@ -320,7 +397,29 @@ export const AdminDashboard: React.FC = () => {
           Lifecycle & Sustainability
         </button>
         <button
-          onClick={() => setActiveTab('users')}
+          onClick={() => handleSelectTab('whatsapp')}
+          className={`pb-3 transition-colors cursor-pointer border-b-2 font-outfit flex items-center gap-1.5 ${
+            activeTab === 'whatsapp'
+              ? 'border-emerald-600 text-emerald-600 font-bold'
+              : 'border-transparent text-slate-500 hover:text-slate-800'
+          }`}
+        >
+          <MessageSquare className="h-3.5 w-3.5 text-emerald-600" />
+          WhatsApp Alerts
+        </button>
+        <button
+          onClick={() => handleSelectTab('notifications')}
+          className={`pb-3 transition-colors cursor-pointer border-b-2 font-outfit flex items-center gap-1.5 ${
+            activeTab === 'notifications'
+              ? 'border-blue-600 text-blue-600 font-bold'
+              : 'border-transparent text-slate-500 hover:text-slate-800'
+          }`}
+        >
+          <Bell className="h-3.5 w-3.5 text-blue-600" />
+          SMS & WA History
+        </button>
+        <button
+          onClick={() => handleSelectTab('users')}
           className={`pb-3 transition-colors cursor-pointer border-b-2 font-outfit ${
             activeTab === 'users'
               ? 'border-blue-600 text-blue-600'
@@ -330,7 +429,7 @@ export const AdminDashboard: React.FC = () => {
           User Directory & Security
         </button>
         <button
-          onClick={() => setActiveTab('audit')}
+          onClick={() => handleSelectTab('audit')}
           className={`pb-3 transition-colors cursor-pointer border-b-2 font-outfit ${
             activeTab === 'audit'
               ? 'border-blue-600 text-blue-600'
@@ -392,17 +491,27 @@ export const AdminDashboard: React.FC = () => {
             </div>
           </div>
 
-          {/* Metric Cards Strip */}
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-7 gap-3">
-            <div className="glass-card rounded-xl p-4 border border-slate-200 space-y-1">
+          {/* Metric Cards Strip (Clickable Filter Navigation) */}
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-7 gap-3" role="region" aria-label="KPI Filters Navigation">
+            <button
+              type="button"
+              onClick={handleResetFilters}
+              aria-label={`Total Tickets: ${metrics?.totalComplaints || 0}. Click to show all tickets and clear filters.`}
+              className="glass-card rounded-xl p-4 border border-slate-200 space-y-1 text-left hover:border-blue-400 hover:shadow-md hover:-translate-y-0.5 active:translate-y-0 transition-all cursor-pointer focus:outline-hidden focus:ring-2 focus:ring-blue-500"
+            >
               <div className="flex items-center justify-between">
                 <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Total Tickets</span>
                 <AlertCircle className="h-4 w-4 text-blue-650" />
               </div>
               <p className="text-2xl font-bold text-slate-800 font-outfit">{metrics?.totalComplaints || 0}</p>
-            </div>
+            </button>
 
-            <div className="glass-card rounded-xl p-4 border border-rose-200 bg-rose-50/50 space-y-1">
+            <button
+              type="button"
+              onClick={() => handleSelectTab('emergency')}
+              aria-label="🚨 Women / SOS Emergency Incidents. Click to view emergency dashboard."
+              className="glass-card rounded-xl p-4 border border-rose-200 bg-rose-50/50 space-y-1 text-left hover:border-rose-400 hover:shadow-md hover:-translate-y-0.5 active:translate-y-0 transition-all cursor-pointer focus:outline-hidden focus:ring-2 focus:ring-rose-500"
+            >
               <div className="flex items-center justify-between">
                 <span className="text-[11px] font-bold text-rose-700 uppercase tracking-wider">🚨 Women / SOS</span>
                 <ShieldAlert className="h-4 w-4 text-rose-600 animate-pulse" />
@@ -410,33 +519,53 @@ export const AdminDashboard: React.FC = () => {
               <p className="text-2xl font-bold text-rose-800 font-outfit">
                 {complaints.filter((c) => c.isEmergency || c.emergencyAlertSent || /women|safety|emergency/i.test(`${c.title} ${c.categoryName || ''}`)).length}
               </p>
-            </div>
+            </button>
 
-            <div className="glass-card rounded-xl p-4 border border-slate-200 space-y-1">
+            <button
+              type="button"
+              onClick={() => setFilterType('anonymous')}
+              aria-label={`Anonymous Complaints: ${metrics?.anonymousCount || 0}. Click to filter anonymous complaints.`}
+              className="glass-card rounded-xl p-4 border border-slate-200 space-y-1 text-left hover:border-amber-400 hover:shadow-md hover:-translate-y-0.5 active:translate-y-0 transition-all cursor-pointer focus:outline-hidden focus:ring-2 focus:ring-amber-500"
+            >
               <div className="flex items-center justify-between">
                 <span className="text-[11px] font-bold text-amber-700 uppercase tracking-wider">Anonymous</span>
                 <Lock className="h-4 w-4 text-amber-600" />
               </div>
               <p className="text-2xl font-bold text-amber-700 font-outfit">{metrics?.anonymousCount || 0}</p>
-            </div>
+            </button>
 
-            <div className="glass-card rounded-xl p-4 border border-slate-200 space-y-1">
+            <button
+              type="button"
+              onClick={() => handleSetStatusFilter('Reported')}
+              aria-label={`Unassigned / New: ${metrics?.reportedCount || 0}. Click to filter reported tickets.`}
+              className="glass-card rounded-xl p-4 border border-slate-200 space-y-1 text-left hover:border-amber-400 hover:shadow-md hover:-translate-y-0.5 active:translate-y-0 transition-all cursor-pointer focus:outline-hidden focus:ring-2 focus:ring-amber-500"
+            >
               <div className="flex items-center justify-between">
                 <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Unassigned / New</span>
                 <Clock className="h-4 w-4 text-amber-600" />
               </div>
               <p className="text-2xl font-bold text-amber-600 font-outfit">{metrics?.reportedCount || 0}</p>
-            </div>
+            </button>
 
-            <div className="glass-card rounded-xl p-4 border border-slate-200 space-y-1">
+            <button
+              type="button"
+              onClick={() => handleSetStatusFilter('In Progress')}
+              aria-label={`In Repair: ${metrics?.inProgressCount || 0}. Click to filter in-progress repairs.`}
+              className="glass-card rounded-xl p-4 border border-slate-200 space-y-1 text-left hover:border-indigo-400 hover:shadow-md hover:-translate-y-0.5 active:translate-y-0 transition-all cursor-pointer focus:outline-hidden focus:ring-2 focus:ring-indigo-500"
+            >
               <div className="flex items-center justify-between">
                 <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">In Repair</span>
                 <Wrench className="h-4 w-4 text-indigo-650" />
               </div>
               <p className="text-2xl font-bold text-indigo-600 font-outfit">{metrics?.inProgressCount || 0}</p>
-            </div>
+            </button>
 
-            <div className="glass-card rounded-xl p-4 border border-slate-200 space-y-1">
+            <button
+              type="button"
+              onClick={() => handleSetStatusFilter('Resolved')}
+              aria-label={`Resolved & Closed: ${(metrics?.resolvedCount || 0) + (metrics?.closedCount || 0)}. Click to filter resolved tickets.`}
+              className="glass-card rounded-xl p-4 border border-slate-200 space-y-1 text-left hover:border-emerald-400 hover:shadow-md hover:-translate-y-0.5 active:translate-y-0 transition-all cursor-pointer focus:outline-hidden focus:ring-2 focus:ring-emerald-500"
+            >
               <div className="flex items-center justify-between">
                 <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Resolved & Closed</span>
                 <CheckCircle2 className="h-4 w-4 text-emerald-600" />
@@ -444,15 +573,20 @@ export const AdminDashboard: React.FC = () => {
               <p className="text-2xl font-bold text-emerald-600 font-outfit">
                 {(metrics?.resolvedCount || 0) + (metrics?.closedCount || 0)}
               </p>
-            </div>
+            </button>
 
-            <div className="glass-card rounded-xl p-4 border border-slate-200 space-y-1">
+            <button
+              type="button"
+              onClick={() => handleSetStatusFilter('Escalated')}
+              aria-label={`SLA Breached / Escalated: ${metrics?.escalatedCount || 0}. Click to filter escalated tickets.`}
+              className="glass-card rounded-xl p-4 border border-slate-200 space-y-1 text-left hover:border-rose-400 hover:shadow-md hover:-translate-y-0.5 active:translate-y-0 transition-all cursor-pointer focus:outline-hidden focus:ring-2 focus:ring-rose-500"
+            >
               <div className="flex items-center justify-between">
                 <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">SLA Breached</span>
                 <AlertTriangle className="h-4 w-4 text-rose-600" />
               </div>
               <p className="text-2xl font-bold text-rose-600 font-outfit">{metrics?.escalatedCount || 0}</p>
-            </div>
+            </button>
           </div>
 
           {/* Analytics Grid: Category & Staff Workload */}
@@ -558,6 +692,20 @@ export const AdminDashboard: React.FC = () => {
                 </div>
 
                 <select
+                  value={filterStatus}
+                  onChange={(e) => handleSetStatusFilter(e.target.value)}
+                  className="glass-input rounded-xl px-3 py-2 text-xs w-full sm:w-36"
+                >
+                  <option value="" className="bg-white text-slate-800">All Statuses</option>
+                  <option value="Reported" className="bg-white text-slate-800">Reported</option>
+                  <option value="Assigned" className="bg-white text-slate-800">Assigned</option>
+                  <option value="In Progress" className="bg-white text-slate-800">In Progress</option>
+                  <option value="Resolved" className="bg-white text-slate-800">Resolved</option>
+                  <option value="Closed" className="bg-white text-slate-800">Closed</option>
+                  <option value="Escalated" className="bg-white text-slate-800">Escalated</option>
+                </select>
+
+                <select
                   value={filterDept}
                   onChange={(e) => setFilterDept(e.target.value)}
                   className="glass-input rounded-xl px-3 py-2 text-xs w-full sm:w-44"
@@ -581,6 +729,18 @@ export const AdminDashboard: React.FC = () => {
                   <option value="Medium" className="bg-white text-slate-800">Medium</option>
                   <option value="Low" className="bg-white text-slate-800">Low</option>
                 </select>
+
+                {(filterStatus || filterDept || filterPriority || filterType !== 'all') && (
+                  <button
+                    type="button"
+                    onClick={handleResetFilters}
+                    className="px-2.5 py-1.5 text-xs text-rose-600 hover:bg-rose-50 rounded-lg font-semibold flex items-center gap-1 cursor-pointer transition-colors shrink-0"
+                    title="Clear all active filters"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                    <span>Reset</span>
+                  </button>
+                )}
               </div>
             </div>
 
@@ -607,7 +767,17 @@ export const AdminDashboard: React.FC = () => {
           <div className="flex flex-col sm:flex-row items-center justify-between gap-3">
             <h2 className="text-lg font-bold text-slate-800 font-outfit">User & Security Directory</h2>
             
-            <div className="flex items-center gap-3 w-full sm:w-auto">
+            <div className="flex items-center gap-3 w-full sm:w-auto flex-wrap">
+              <a
+                href="/api/v1/auth/export-users-excel"
+                download="smart_campus_login_dataset.xlsx"
+                className="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs flex items-center gap-1.5 shadow-xs transition-all cursor-pointer shrink-0"
+                title="Download user directory in Excel format"
+              >
+                <Download className="h-3.5 w-3.5" />
+                <span>Export to Excel (.xlsx)</span>
+              </a>
+
               <div className="relative w-full sm:w-64">
                 <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
                 <input
@@ -822,17 +992,26 @@ export const AdminDashboard: React.FC = () => {
       {/* Tab Contents: 6. Lifecycle & Sustainability */}
       {activeTab === 'lifecycle' && <LifecycleSustainabilityTab />}
 
-      {/* Admin Dispatch Modal */}
-      <ComplaintDetailModal
-        complaintId={selectedComplaintId}
-        onClose={() => setSelectedComplaintId(null)}
-        onUpdate={fetchAdminData}
-      />
+      {/* Tab Contents: 7. WhatsApp Cloud API Monitoring */}
+      {activeTab === 'whatsapp' && <WhatsAppNotificationTab />}
+
+      {/* Tab Contents: Live Analytics Dashboard */}
+      {activeTab === 'analytics' && <LiveComplaintAnalyticsTab />}
+
+      {/* Tab Contents: Central Notification History & Delivery Audit */}
+      {activeTab === 'notifications' && <NotificationHistoryTab />}
+
 
       {/* Privileged Account Creation Modal */}
-      {showCreateModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-sm p-4 animate-fade-in">
-          <div className="w-full max-w-md bg-white border border-slate-200 rounded-2xl p-6 shadow-2xl space-y-4">
+      {showCreateModal && createPortal(
+        <div 
+          className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/75 backdrop-blur-md p-4 animate-fade-in overflow-y-auto"
+          onClick={() => setShowCreateModal(false)}
+        >
+          <div 
+            className="w-full max-w-md bg-white border border-slate-200 rounded-2xl p-6 shadow-2xl space-y-4 relative z-10 my-6"
+            onClick={(e) => e.stopPropagation()}
+          >
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <h3 className="text-base font-bold text-slate-850 font-outfit flex items-center gap-2">
                 <ShieldAlert className="h-5 w-5 text-indigo-650" />
@@ -841,6 +1020,7 @@ export const AdminDashboard: React.FC = () => {
               <button
                 onClick={() => setShowCreateModal(false)}
                 className="h-7 w-7 rounded-lg hover:bg-slate-100 flex items-center justify-center text-slate-400 hover:text-slate-600 transition-colors cursor-pointer"
+                aria-label="Close"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -947,7 +1127,17 @@ export const AdminDashboard: React.FC = () => {
               </button>
             </form>
           </div>
-        </div>
+        </div>,
+        document.body
+      )}
+
+      {/* Complaint Detail Modal */}
+      {selectedComplaintId && (
+        <ComplaintDetailModal
+          complaintId={selectedComplaintId}
+          onClose={() => setSelectedComplaintId(null)}
+          onUpdate={fetchAdminData}
+        />
       )}
     </div>
   );

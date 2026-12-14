@@ -1,14 +1,26 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
-import api from '../../services/api';
+import { createPortal } from 'react-dom';
+import api, { getApiAuthToken } from '../../services/api';
 import type { ICategory, IComplaint } from '../../types/index';
 import { 
   X, MapPin, Upload, AlertCircle, Check, Zap, Fan, 
   Droplets, Bath, Trash2, Armchair, Tv, Wifi, 
   AlertTriangle, ShieldAlert, Camera, HelpCircle, Utensils, 
   Building2, Bus, Car, Home, Footprints, Trophy, FlaskConical,
-  ShieldCheck
+  ShieldCheck, RefreshCw, ImageIcon
 } from 'lucide-react';
 import canvasConfetti from 'canvas-confetti';
+
+export interface AttachedMediaItem {
+  id: string;
+  name: string;
+  size?: number;
+  type: 'image' | 'video';
+  previewUrl: string;
+  uploadedUrl?: string;
+  isUploading?: boolean;
+  progress?: number;
+}
 
 const isVideoUrl = (url: string) => {
   if (!url) return false;
@@ -140,6 +152,8 @@ export const NewComplaintModal: React.FC<NewComplaintModalProps> = ({ isOpen, on
   const [description, setDescription] = useState('');
   const [priority, setPriority] = useState<'Low' | 'Medium' | 'High' | 'Urgent'>('Medium');
   const [beforeImages, setBeforeImages] = useState<string[]>([]);
+  const [mediaItems, setMediaItems] = useState<AttachedMediaItem[]>([]);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   
   // Anonymous Reporting State
   const [isAnonymous, setIsAnonymous] = useState(false);
@@ -156,8 +170,34 @@ export const NewComplaintModal: React.FC<NewComplaintModalProps> = ({ isOpen, on
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [isUploading, setIsUploading] = useState(false);
+  const [lightboxMedia, setLightboxMedia] = useState<{ url: string; title: string } | null>(null);
 
-  // Camera start & capture logic
+  // Lock background scroll and listen for Escape key while modal is active
+  useEffect(() => {
+    if (!isOpen) return;
+    const originalOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (lightboxMedia) {
+          setLightboxMedia(null);
+        } else if (isCameraOpen) {
+          stopCamera();
+        } else {
+          onClose();
+        }
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+
+    return () => {
+      document.body.style.overflow = originalOverflow;
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [isOpen, lightboxMedia, isCameraOpen, onClose]);
+
+  // Camera start & capture logic with friendly error handling
   const startCamera = async () => {
     try {
       setErrorMsg('');
@@ -174,10 +214,12 @@ export const NewComplaintModal: React.FC<NewComplaintModalProps> = ({ isOpen, on
       }, 100);
     } catch (err: any) {
       console.warn('Native getUserMedia failed, falling back to mobile camera input', err);
-      if (mobileCameraInputRef.current) {
+      if (err.name === 'NotAllowedError' || err.name === 'PermissionDeniedError') {
+        setErrorMsg('Camera permission was denied. Please allow camera access in your browser or select a photo from your device.');
+      } else if (mobileCameraInputRef.current) {
         mobileCameraInputRef.current.click();
       } else {
-        setErrorMsg('Camera access unavailable. Please use the file upload option.');
+        setErrorMsg('Camera access is unavailable on this device. Please use the file upload option.');
       }
     }
   };
@@ -200,23 +242,39 @@ export const NewComplaintModal: React.FC<NewComplaintModalProps> = ({ isOpen, on
       ctx.drawImage(videoRef.current, 0, 0, canvas.width, canvas.height);
       canvas.toBlob(async (blob) => {
         if (!blob) return;
+        const photoFile = new File([blob], `live_photo_${Date.now()}.jpg`, { type: 'image/jpeg' });
+        const localPreviewUrl = URL.createObjectURL(photoFile);
+        const tempId = `camera_${Date.now()}`;
+
+        // Immediately add to media list so preview displays instantly
+        const newItem: AttachedMediaItem = {
+          id: tempId,
+          name: photoFile.name,
+          size: photoFile.size,
+          type: 'image',
+          previewUrl: localPreviewUrl,
+          isUploading: true,
+        };
+        setMediaItems((prev) => [...prev, newItem]);
+        stopCamera();
+
         setIsUploading(true);
         const formData = new FormData();
-        const photoFile = new File([blob], `live_photo_${Date.now()}.jpg`, { type: 'image/jpeg' });
-        formData.append('image', photoFile);
+        formData.append('file', photoFile);
 
         try {
-          const res = await api.post('/complaints/upload', formData, {
-            headers: { 'Content-Type': 'multipart/form-data' },
-          });
-          const url = res.data.imageUrl || res.data.url;
+          const res = await api.post('/complaints/upload', formData);
+          const url = res.data.url || res.data.imageUrl;
           if (url) {
+            setMediaItems((prev) =>
+              prev.map((item) => (item.id === tempId ? { ...item, uploadedUrl: url, isUploading: false } : item))
+            );
             setBeforeImages((prev) => [...prev, url]);
           }
-          stopCamera();
         } catch (err: any) {
           console.error('Failed to upload captured photo', err);
           setErrorMsg(err.response?.data?.message || 'Failed to upload captured photo.');
+          setMediaItems((prev) => prev.filter((item) => item.id !== tempId));
         } finally {
           setIsUploading(false);
         }
@@ -226,27 +284,88 @@ export const NewComplaintModal: React.FC<NewComplaintModalProps> = ({ isOpen, on
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (!file) return;
+    if (!file) return; // User canceled file picker
 
-    setIsUploading(true);
     setErrorMsg('');
+
+    // Supported formats validation
+    const validImageTypes = ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/jpg'];
+    const validVideoTypes = ['video/mp4', 'video/quicktime', 'video/webm', 'video/x-matroska'];
+    const isImage = validImageTypes.includes(file.type.toLowerCase()) || file.type.startsWith('image/');
+    const isVideo = validVideoTypes.includes(file.type.toLowerCase()) || file.type.startsWith('video/');
+
+    if (!isImage && !isVideo) {
+      setErrorMsg('Unsupported file format. Please upload a JPEG, PNG, WebP image or MP4, MOV, WebM video.');
+      if (e.target) e.target.value = '';
+      return;
+    }
+
+    // 25MB File size limit check
+    const maxSize = 25 * 1024 * 1024;
+    if (file.size > maxSize) {
+      setErrorMsg(`File size (${(file.size / (1024 * 1024)).toFixed(1)}MB) exceeds the maximum allowed limit of 25MB.`);
+      if (e.target) e.target.value = '';
+      return;
+    }
+
+    // Generate immediate object URL so preview displays instantly
+    const localPreviewUrl = URL.createObjectURL(file);
+    const tempId = `media_${Date.now()}`;
+    const newItem: AttachedMediaItem = {
+      id: tempId,
+      name: file.name,
+      size: file.size,
+      type: isVideo ? 'video' : 'image',
+      previewUrl: localPreviewUrl,
+      isUploading: true,
+    };
+
+    setMediaItems((prev) => [...prev, newItem]);
+    setIsUploading(true);
+
     const formData = new FormData();
-    formData.append('image', file);
+    formData.append('file', file);
 
     try {
       const res = await api.post('/complaints/upload', formData, {
-        headers: { 'Content-Type': 'multipart/form-data' },
+        onUploadProgress: (progressEvent) => {
+          if (progressEvent.total) {
+            const pct = Math.round((progressEvent.loaded * 100) / progressEvent.total);
+            setMediaItems((prev) =>
+              prev.map((item) => (item.id === tempId ? { ...item, progress: pct } : item))
+            );
+          }
+        },
       });
-      const url = res.data.imageUrl || res.data.url;
+      const url = res.data.url || res.data.imageUrl;
       if (url) {
+        setMediaItems((prev) =>
+          prev.map((item) => (item.id === tempId ? { ...item, uploadedUrl: url, isUploading: false, progress: 100 } : item))
+        );
         setBeforeImages((prev) => [...prev, url]);
       }
     } catch (err: any) {
       console.error('File upload failed', err);
-      setErrorMsg(err.response?.data?.message || 'Failed to upload file.');
+      setErrorMsg(err.response?.data?.message || 'Failed to upload selected file. Please try again.');
+      setMediaItems((prev) => prev.filter((item) => item.id !== tempId));
     } finally {
       setIsUploading(false);
       if (e.target) e.target.value = '';
+    }
+  };
+
+  const handleRemoveMedia = (id: string) => {
+    const item = mediaItems.find((m) => m.id === id);
+    if (item?.uploadedUrl) {
+      setBeforeImages((prev) => prev.filter((u) => u !== item.uploadedUrl));
+    }
+    setMediaItems((prev) => prev.filter((m) => m.id !== id));
+  };
+
+  const handleReplaceMedia = (id: string) => {
+    handleRemoveMedia(id);
+    if (fileInputRef.current) {
+      fileInputRef.current.click();
     }
   };
 
@@ -402,6 +521,9 @@ export const NewComplaintModal: React.FC<NewComplaintModalProps> = ({ isOpen, on
     }
 
     const checkDupes = async () => {
+      if (!getApiAuthToken()) {
+        return;
+      }
       setIsCheckingDuplicates(true);
       try {
         const res = await api.get('/complaints/check-duplicate', {
@@ -409,7 +531,7 @@ export const NewComplaintModal: React.FC<NewComplaintModalProps> = ({ isOpen, on
         });
         setDuplicates(res.data.duplicates || []);
       } catch (err) {
-        console.error('Failed to check duplicate complaints', err);
+        console.warn('Silent duplicate check skip or non-fatal error:', err);
       } finally {
         setIsCheckingDuplicates(false);
       }
@@ -467,10 +589,26 @@ export const NewComplaintModal: React.FC<NewComplaintModalProps> = ({ isOpen, on
       return;
     }
 
+    if (isUploading) {
+      setErrorMsg('Please wait for photo or video upload to finish before submitting.');
+      return;
+    }
+
+    const activeToken = getApiAuthToken();
+    if (!activeToken) {
+      setErrorMsg('Authentication required. Your login session is not active. Please sign in again.');
+      return;
+    }
+
     setIsSubmitting(true);
     setErrorMsg('');
 
     try {
+      const uploadedMediaUrls = mediaItems
+        .map((m) => m.uploadedUrl)
+        .filter((u): u is string => Boolean(u));
+      const effectiveBeforeImages = uploadedMediaUrls.length > 0 ? uploadedMediaUrls : beforeImages;
+
       let payload: any;
       if (locationMode === 'CAMPUS_ZONE') {
         const specLoc = specificLocation.trim();
@@ -492,7 +630,7 @@ export const NewComplaintModal: React.FC<NewComplaintModalProps> = ({ isOpen, on
           roomNumber: effRoom,
           specificLocation: specLoc || undefined,
           priority,
-          beforeImages: beforeImages.length > 0 ? beforeImages : [
+          beforeImages: effectiveBeforeImages.length > 0 ? effectiveBeforeImages : [
             'https://images.unsplash.com/photo-1584622650111-993a426fbf0a?auto=format&fit=crop&w=600&q=80'
           ],
           isAnonymous,
@@ -514,7 +652,7 @@ export const NewComplaintModal: React.FC<NewComplaintModalProps> = ({ isOpen, on
           floor: effFloor,
           roomNumber: effRoom,
           priority,
-          beforeImages: beforeImages.length > 0 ? beforeImages : [
+          beforeImages: effectiveBeforeImages.length > 0 ? effectiveBeforeImages : [
             'https://images.unsplash.com/photo-1584622650111-993a426fbf0a?auto=format&fit=crop&w=600&q=80'
           ],
           isAnonymous,
@@ -537,6 +675,7 @@ export const NewComplaintModal: React.FC<NewComplaintModalProps> = ({ isOpen, on
       setTitle('');
       setDescription('');
       setBeforeImages([]);
+      setMediaItems([]);
     } catch (err: any) {
       setErrorMsg(err.response?.data?.message || 'Failed to submit complaint.');
     } finally {
@@ -548,9 +687,15 @@ export const NewComplaintModal: React.FC<NewComplaintModalProps> = ({ isOpen, on
 
   const buildings = Object.keys(PREDEFINED_LOCATIONS);
 
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-sm overflow-y-auto">
-      <div className="glass-card rounded-2xl border border-slate-200 w-full max-w-4xl overflow-hidden shadow-2xl animate-in zoom-in-95 duration-200 my-4 sm:my-6">
+  return createPortal(
+    <div
+      className="fixed inset-0 z-[9999] flex items-center justify-center p-3 sm:p-4 bg-black/75 backdrop-blur-md overflow-y-auto animate-in fade-in duration-200"
+      onClick={() => { stopCamera(); onClose(); }}
+    >
+      <div
+        className="glass-card rounded-2xl border border-slate-200 w-full max-w-4xl overflow-hidden shadow-2xl animate-in zoom-in-95 duration-200 my-4 sm:my-6 relative z-10 bg-white"
+        onClick={(e) => e.stopPropagation()}
+      >
         {/* Header */}
         <div className="flex items-center justify-between px-5 sm:px-6 py-3.5 border-b border-slate-200 bg-slate-50/90">
           <div className="flex items-center gap-2.5 sm:gap-3">
@@ -575,9 +720,20 @@ export const NewComplaintModal: React.FC<NewComplaintModalProps> = ({ isOpen, on
         {/* Form Body */}
         <form onSubmit={handleSubmit} className="p-4 sm:p-6 space-y-4 max-h-[82vh] overflow-y-auto">
           {errorMsg && (
-            <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-rose-600 text-xs flex items-center gap-2 font-medium">
-              <AlertCircle className="h-4 w-4" />
-              <span>{errorMsg}</span>
+            <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-rose-600 text-xs flex items-center justify-between gap-2 font-medium">
+              <div className="flex items-center gap-2">
+                <AlertCircle className="h-4 w-4 shrink-0" />
+                <span>{errorMsg}</span>
+              </div>
+              {(errorMsg.includes('Authentication') || errorMsg.includes('token') || errorMsg.includes('session')) && (
+                <button
+                  type="button"
+                  onClick={() => window.location.reload()}
+                  className="px-2.5 py-1 bg-rose-600 text-white rounded-lg text-xs font-semibold hover:bg-rose-700 transition cursor-pointer shrink-0"
+                >
+                  Sign In Again
+                </button>
+              )}
             </div>
           )}
 
@@ -931,11 +1087,20 @@ export const NewComplaintModal: React.FC<NewComplaintModalProps> = ({ isOpen, on
                 {/* Native File Upload */}
                 <div className="relative border-2 border-dashed border-slate-300 hover:border-blue-500 rounded-xl p-4 flex flex-col items-center justify-center gap-1.5 cursor-pointer transition-colors bg-white/40 min-h-[95px] text-center">
                   <input
+                    ref={fileInputRef}
                     type="file"
                     accept="image/*,video/*"
                     onChange={handleFileUpload}
                     className="absolute inset-0 opacity-0 cursor-pointer w-full h-full"
                     disabled={isUploading}
+                  />
+                  <input
+                    ref={mobileCameraInputRef}
+                    type="file"
+                    accept="image/*"
+                    capture="environment"
+                    onChange={handleFileUpload}
+                    className="hidden"
                   />
                   {isUploading ? (
                     <>
@@ -964,25 +1129,120 @@ export const NewComplaintModal: React.FC<NewComplaintModalProps> = ({ isOpen, on
               </div>
             )}
 
-            {/* Media Preview Thumbnails */}
-            {beforeImages.length > 0 && (
-              <div className="flex gap-2 flex-wrap pt-2">
-                {beforeImages.map((img, idx) => (
-                  <div key={idx} className="relative group rounded-xl overflow-hidden border border-slate-200 h-16 w-16 bg-slate-100 flex-shrink-0 shadow-xs">
-                    {isVideoUrl(img) ? (
-                      <video src={img} className="h-full w-full object-cover" />
-                    ) : (
-                      <img src={img} alt="Evidence preview" className="h-full w-full object-cover" />
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => setBeforeImages(beforeImages.filter((_, i) => i !== idx))}
-                      className="absolute top-1 right-1 bg-black/70 hover:bg-black text-white p-1 rounded-full opacity-0 group-hover:opacity-100 transition-opacity"
-                    >
-                      <X className="h-3 w-3" />
-                    </button>
-                  </div>
-                ))}
+            {/* Visual Evidence Preview Area */}
+            {mediaItems.length > 0 && (
+              <div className="space-y-3 pt-2">
+                <div className="flex items-center justify-between text-xs font-bold text-slate-700">
+                  <span className="flex items-center gap-1.5">
+                    <ImageIcon className="h-4 w-4 text-blue-600" />
+                    Attached Evidence Preview ({mediaItems.length})
+                  </span>
+                  <span className="text-[11px] text-slate-500 font-normal">
+                    Click photo to enlarge • Video playable inline
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {mediaItems.map((item) => {
+                    const isVid = item.type === 'video' || isVideoUrl(item.uploadedUrl || item.previewUrl);
+                    const displayUrl = item.uploadedUrl || item.previewUrl || '';
+                    const sizeFormatted = item.size ? `${(item.size / (1024 * 1024)).toFixed(2)} MB` : '';
+
+                    return (
+                      <div
+                        key={item.id}
+                        className="rounded-xl border border-slate-200 bg-white p-2.5 shadow-xs flex flex-col gap-2 relative group"
+                      >
+                        {/* Media display area */}
+                        <div className="relative rounded-lg overflow-hidden bg-slate-950 aspect-video flex items-center justify-center">
+                          {isVid ? (
+                            <video
+                              src={displayUrl}
+                              controls
+                              className="w-full h-full object-contain"
+                              playsInline
+                            />
+                          ) : (
+                            <div
+                              onClick={() => setLightboxMedia({ url: displayUrl, title: item.name })}
+                              className="w-full h-full cursor-pointer flex items-center justify-center group/img relative"
+                              title="Click to view full-size photo"
+                            >
+                              <img
+                                src={displayUrl}
+                                alt={item.name}
+                                className="w-full h-full object-contain transition-transform group-hover/img:scale-105"
+                              />
+                              <div className="absolute inset-0 bg-black/0 group-hover/img:bg-black/20 transition-colors flex items-center justify-center opacity-0 group-hover/img:opacity-100">
+                                <span className="bg-black/75 text-white text-[10px] font-bold px-2 py-1 rounded-full shadow-md">
+                                  🔍 Click to Enlarge
+                                </span>
+                              </div>
+                            </div>
+                          )}
+
+                          {/* Uploading overlay */}
+                          {item.isUploading && (
+                            <div className="absolute inset-0 bg-black/60 backdrop-blur-xs flex flex-col items-center justify-center gap-1.5 text-white text-xs px-3">
+                              <div className="h-5 w-5 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                              <span className="font-semibold text-[11px]">
+                                Uploading {item.progress !== undefined ? `(${item.progress}%)` : 'media...'}
+                              </span>
+                              {item.progress !== undefined && (
+                                <div className="w-24 bg-white/30 rounded-full h-1 overflow-hidden">
+                                  <div 
+                                    className="bg-blue-400 h-1 rounded-full transition-all duration-150" 
+                                    style={{ width: `${item.progress}%` }} 
+                                  />
+                                </div>
+                              )}
+                            </div>
+                          )}
+                        </div>
+
+                        {/* File details & action buttons */}
+                        <div className="flex items-center justify-between text-xs gap-2 pt-0.5">
+                          <div className="min-w-0 flex-1">
+                            <p className="font-semibold text-slate-800 text-[11px] truncate" title={item.name}>
+                              {item.name}
+                            </p>
+                            <div className="flex items-center gap-2 text-[10px] text-slate-500">
+                              {sizeFormatted && <span>{sizeFormatted}</span>}
+                              {item.uploadedUrl ? (
+                                <span className="text-emerald-600 font-bold flex items-center gap-0.5">
+                                  <Check className="h-3 w-3" /> Ready
+                                </span>
+                              ) : item.isUploading ? (
+                                <span className="text-blue-600 font-medium">Uploading...</span>
+                              ) : null}
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-1 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => handleReplaceMedia(item.id)}
+                              disabled={item.isUploading}
+                              className="px-2 py-1 rounded-lg border border-slate-200 hover:bg-slate-50 text-slate-700 text-[11px] font-medium flex items-center gap-1 cursor-pointer transition-colors"
+                              title="Replace with another file"
+                            >
+                              <RefreshCw className="h-3 w-3" />
+                              <span>Replace</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveMedia(item.id)}
+                              className="p-1 rounded-lg border border-rose-200 hover:bg-rose-50 text-rose-600 cursor-pointer transition-colors"
+                              title="Remove this file"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
             )}
           </div>
@@ -1092,6 +1352,46 @@ export const NewComplaintModal: React.FC<NewComplaintModalProps> = ({ isOpen, on
           </div>
         </form>
       </div>
-    </div>
+
+      {/* High-Resolution Evidence Lightbox Modal */}
+      {lightboxMedia && (
+        <div
+          className="fixed inset-0 z-[10001] bg-black/85 backdrop-blur-md flex items-center justify-center p-4 animate-in fade-in duration-200"
+          onClick={() => setLightboxMedia(null)}
+        >
+          <div
+            className="relative max-w-4xl max-h-[90vh] flex flex-col items-center"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <button
+              onClick={() => setLightboxMedia(null)}
+              className="absolute -top-12 right-0 text-white/80 hover:text-white p-2 rounded-full bg-white/10 hover:bg-white/20 transition-all cursor-pointer"
+              title="Close Preview (Esc)"
+              aria-label="Close Preview"
+            >
+              <X className="h-6 w-6" />
+            </button>
+            {isVideoUrl(lightboxMedia.url) ? (
+              <video
+                src={lightboxMedia.url}
+                controls
+                autoPlay
+                className="max-h-[80vh] max-w-full rounded-2xl shadow-2xl border border-white/20 bg-black"
+              />
+            ) : (
+              <img
+                src={lightboxMedia.url}
+                alt={lightboxMedia.title}
+                className="max-h-[80vh] max-w-full rounded-2xl shadow-2xl object-contain border border-white/20"
+              />
+            )}
+            <div className="mt-3 text-center text-white/90 text-xs font-semibold bg-black/60 px-4 py-1.5 rounded-full backdrop-blur-xs">
+              {lightboxMedia.title} • Click outside or ✕ to close
+            </div>
+          </div>
+        </div>
+      )}
+    </div>,
+    document.body
   );
 };

@@ -31,7 +31,8 @@ export const StudentSidebar: React.FC<StudentSidebarProps> = ({
   setIsMobileMenuOpen,
   notificationCount = 3,
 }) => {
-  const { logout } = useAuth();
+  const { user, logout } = useAuth();
+  const isFaculty = user?.role === 'FACULTY';
 
   const handleNavClick = (view: StudentNavView) => {
     onSelectView(view);
@@ -75,7 +76,9 @@ export const StudentSidebar: React.FC<StudentSidebarProps> = ({
                 <span className="font-outfit font-bold text-lg text-slate-900 tracking-tight">
                   smartcampus
                 </span>
-                <span className="text-[10px] text-slate-400 font-medium">Issue Portal</span>
+                <span className="text-[10px] text-slate-400 font-medium">
+                  {isFaculty ? 'Faculty Academic Portal' : 'Student Issue Portal'}
+                </span>
               </div>
             </div>
 
@@ -91,13 +94,13 @@ export const StudentSidebar: React.FC<StudentSidebarProps> = ({
             </button>
           </div>
 
-          {/* Section Label: STUDENT SPACE */}
+          {/* Section Label: STUDENT / FACULTY SPACE */}
           <div className="px-5 pt-5 pb-2">
             <span
               data-testid="sidebar-section-label"
               className="text-[11px] font-bold text-slate-400 tracking-wider uppercase block"
             >
-              STUDENT SPACE
+              {isFaculty ? 'FACULTY ACADEMIC SPACE' : 'STUDENT SPACE'}
             </span>
           </div>
 
@@ -239,29 +242,40 @@ export const StudentSidebar: React.FC<StudentSidebarProps> = ({
             <span>My Profile</span>
           </button>
 
-          {/* Student Profile Card */}
+          {/* Profile Card */}
           <div
             data-testid="student-profile-card"
             className="p-3 bg-slate-50/90 rounded-lg border border-slate-200/70 flex items-center gap-3"
           >
             <div
               data-testid="avatar-initials"
-              className="h-9 w-9 rounded-full bg-blue-600 text-white font-bold text-xs flex items-center justify-center shrink-0 shadow-xs"
+              className={`h-9 w-9 rounded-full ${
+                isFaculty ? 'bg-indigo-600' : 'bg-blue-600'
+              } text-white font-bold text-xs flex items-center justify-center shrink-0 shadow-xs`}
             >
-              AS
+              {user?.name
+                ? user.name
+                    .split(' ')
+                    .map((n) => n[0])
+                    .slice(0, 2)
+                    .join('')
+                    .toUpperCase()
+                : isFaculty
+                ? 'FC'
+                : 'ST'}
             </div>
             <div className="flex-1 min-w-0">
               <p
                 data-testid="student-name"
                 className="text-xs font-bold text-slate-800 truncate leading-tight"
               >
-                Alex Smith
+                {user?.name || (isFaculty ? 'Faculty Member' : 'Student')}
               </p>
               <p
                 data-testid="student-course"
                 className="text-[10px] text-slate-500 font-medium truncate"
               >
-                Computer Science
+                {user?.department || user?.identifier || (isFaculty ? 'Academic Faculty' : 'Adhiyamaan Campus')}
               </p>
             </div>
           </div>

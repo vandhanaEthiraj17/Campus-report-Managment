@@ -15,10 +15,15 @@
     "test:sustainability": "tsx src/utils/testSustainabilitySuite.ts",
     "test:integration": "tsx src/utils/testIntegrationSuite.ts",
     "test:campus": "tsx src/utils/testCampusFeaturesSuite.ts",
-    "test:all": "tsx src/utils/testAuthSuite.ts && tsx src/utils/testAssetSuite.ts && tsx src/utils/testIntelligenceSuite.ts && tsx src/utils/testSustainabilitySuite.ts && tsx src/utils/testIntegrationSuite.ts && tsx src/utils/testCampusFeaturesSuite.ts"
+    "test:enhanced": "tsx src/utils/testEnhancedFeaturesSuite.ts",
+    "test:otp": "tsx src/utils/testOtpAndWhatsAppSuite.ts",
+    "test:whatsapp": "tsx src/utils/testMetaWhatsAppSuite.ts",
+    "test:production": "tsx src/utils/testProductionIntegrationSuite.ts",
+    "test:all": "tsx src/utils/testAuthSuite.ts && tsx src/utils/testAssetSuite.ts && tsx src/utils/testIntelligenceSuite.ts && tsx src/utils/testSustainabilitySuite.ts && tsx src/utils/testIntegrationSuite.ts && tsx src/utils/testCampusFeaturesSuite.ts && tsx src/utils/testEnhancedFeaturesSuite.ts && tsx src/utils/testOtpAndWhatsAppSuite.ts && tsx src/utils/testMetaWhatsAppSuite.ts && tsx src/utils/testProductionIntegrationSuite.ts"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",
+    "cloudinary": "^2.11.0",
     "cors": "^2.8.5",
     "dotenv": "^16.4.7",
     "express": "^4.21.2",

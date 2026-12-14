@@ -14,12 +14,15 @@ import maintenanceRoutes from './routes/maintenanceRoutes';
 import intelligenceRoutes from './routes/intelligenceRoutes';
 import sustainabilityRoutes from './routes/sustainabilityRoutes';
 import emergencyRoutes from './routes/emergencyRoutes';
+import whatsAppRoutes from './routes/whatsAppRoutes';
 import { checkAndEscalateComplaints } from './services/escalationService';
 import { checkAndProcessMaintenance } from './services/maintenanceSchedulerService';
 import { ensureEmergencySetup } from './utils/ensureEmergencySetup';
 import { ensureAssetSetup } from './utils/ensureAssetSetup';
 import { ensureCampusLocationsAndCategories } from './utils/ensureCampusLocations';
+import { ensurePermanentUsers } from './utils/ensurePermanentUsers';
 import { initSocketServer, getIO } from './services/socketService';
+import { syncDatabaseUsersToExcel } from './services/excelService';
 
 dotenv.config();
 
@@ -81,6 +84,7 @@ app.use('/api/v1/assets', assetRoutes);
 app.use('/api/v1/maintenance', maintenanceRoutes);
 app.use('/api/v1/intelligence', intelligenceRoutes);
 app.use('/api/v1/sustainability', sustainabilityRoutes);
+app.use('/api/v1/whatsapp', whatsAppRoutes);
 
 // 404 Route Handler
 app.use((req: Request, res: Response) => {
@@ -116,6 +120,12 @@ httpServer.listen(PORT, async () => {
 
   // Ensure Initial Campus Assets are seeded (in non-production environments)
   await ensureAssetSetup();
+
+  // Ensure permanent Administrators and Technicians are seeded in DB and Excel
+  await ensurePermanentUsers();
+
+  // Ensure all existing user accounts are synchronized into the Excel spreadsheet roster
+  await syncDatabaseUsersToExcel();
 
   // Run SLA Escalation check on startup and every 10 minutes
   checkAndEscalateComplaints();

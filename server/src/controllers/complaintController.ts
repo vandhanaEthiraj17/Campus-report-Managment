@@ -20,6 +20,22 @@ import {
   emitComplaintStatusChanged,
   emitEmergencyIncidentCreated,
 } from '../services/socketService';
+import {
+  notifyComplaintSubmittedAsync,
+  notifyTechnicianAssignedAsync,
+  notifyComplaintStatusUpdatedAsync,
+  notifyUrgentComplaintAlertAsync,
+} from '../services/metaWhatsAppService';
+import { CentralNotificationService } from '../services/notificationService';
+
+// Helper to match department names flexibly (e.g. "Electrical" matches "Electrical Maintenance")
+export const isDeptMatch = (dept1?: string, dept2?: string): boolean => {
+  if (!dept1 || !dept2) return false;
+  const d1 = dept1.trim().toLowerCase();
+  const d2 = dept2.trim().toLowerCase();
+  if (d1 === d2) return true;
+  return d1.includes(d2) || d2.includes(d1);
+};
 
 // Helper to sanitize complaint data and strip PII if isAnonymous is true
 export const sanitizeComplaint = (doc: any, reqUser: any) => {
@@ -435,6 +451,12 @@ export const createComplaint = async (req: AuthRequest, res: Response): Promise<
     // Real-time Socket.IO emission
     emitComplaintCreated(newComplaint);
 
+    // Official Meta WhatsApp Real-Time Notification Trigger (Async & Non-blocking)
+    notifyComplaintSubmittedAsync(newComplaint);
+
+    // Central Multi-Channel Notification Coordinator (SMS + WhatsApp + Logs)
+    CentralNotificationService.onComplaintSubmitted(newComplaint);
+
     const sanitized = sanitizeComplaint(newComplaint, req.user);
 
     res.status(201).json({
@@ -487,8 +509,14 @@ export const getComplaints = async (req: AuthRequest, res: Response): Promise<vo
     } else if (req.user.role === 'STAFF') {
       // Show complaints assigned to staff's department or directly to staff
       if (req.user.department) {
+        const cleanDept = req.user.department.trim();
+        const deptRegex = new RegExp(cleanDept.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
         andConditions.push({
-          $or: [{ assignedDepartment: req.user.department }, { assignedStaff: req.user.userId }],
+          $or: [
+            { assignedDepartment: cleanDept },
+            { assignedDepartment: { $regex: deptRegex } },
+            { assignedStaff: req.user.userId },
+          ],
         });
       } else {
         andConditions.push({ assignedStaff: req.user.userId });
@@ -540,23 +568,76 @@ export const getComplaints = async (req: AuthRequest, res: Response): Promise<vo
 
 export const getComplaintById = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
-    const id = String(req.params.id);
-    if (!Types.ObjectId.isValid(id)) {
-      res.status(400).json({ message: 'Invalid complaint ID format.' });
+    const rawId = String(req.params.id || '').trim();
+    if (!rawId) {
+      res.status(400).json({ message: 'Complaint ID or Ticket ID parameter is required.' });
       return;
     }
 
-    const complaint = await Complaint.findById(id)
-      .populate('category')
-      .populate('location')
-      .populate('asset')
-      .populate('reportedBy', 'name email role phone avatarUrl')
-      .populate('assignedStaff', 'name email phone department avatarUrl')
-      .populate('timeline.updatedBy', 'name role');
+    let complaint: any = null;
+
+    if (Types.ObjectId.isValid(rawId)) {
+      complaint = await Complaint.findById(rawId)
+        .populate('category')
+        .populate('location')
+        .populate('asset')
+        .populate('reportedBy', 'name email role phone avatarUrl')
+        .populate('assignedStaff', 'name email phone department avatarUrl')
+        .populate('timeline.updatedBy', 'name role');
+    }
 
     if (!complaint) {
-      res.status(404).json({ message: 'Complaint not found.' });
+      complaint = await Complaint.findOne({
+        $or: [
+          { ticketId: rawId.toUpperCase() },
+          { ticketId: rawId },
+        ],
+      })
+        .populate('category')
+        .populate('location')
+        .populate('asset')
+        .populate('reportedBy', 'name email role phone avatarUrl')
+        .populate('assignedStaff', 'name email phone department avatarUrl')
+        .populate('timeline.updatedBy', 'name role');
+    }
+
+    if (!complaint) {
+      res.status(404).json({ message: `Complaint ticket "${rawId}" not found.` });
       return;
+    }
+
+    // Role-based authorization for single complaint access
+    if (req.user && req.user.role !== 'ADMIN') {
+      if (req.user.role === 'STAFF') {
+        const staffIdStr = req.user.userId;
+        const assignedStaffId = complaint.assignedStaff?._id?.toString() || complaint.assignedStaff?.toString();
+        const isAssignedToMe = assignedStaffId === staffIdStr;
+        const isMyDept = isDeptMatch(complaint.assignedDepartment, req.user.department);
+
+        // Allow if assigned directly to this technician OR if assigned to their department
+        if (!isAssignedToMe && !isMyDept && complaint.assignedDepartment) {
+          res.status(403).json({
+            message: 'Access denied: You are only authorized to view complaints assigned to your department or technician account.',
+          });
+          return;
+        }
+      } else if (req.user.role === 'STUDENT' || req.user.role === 'FACULTY') {
+        const userIdStr = req.user.userId;
+        const reportedById = complaint.reportedBy?._id?.toString() || complaint.reportedBy?.toString();
+        const reporterUserId = complaint.reporterUserId?._id?.toString() || complaint.reporterUserId?.toString();
+        const isReporter = reportedById === userIdStr || reporterUserId === userIdStr;
+        const hasUpvoted = Array.isArray(complaint.upvotes) && complaint.upvotes.some((u: any) => {
+          const upId = u?._id?.toString() || u?.toString();
+          return upId === userIdStr;
+        });
+
+        if (!isReporter && !hasUpvoted) {
+          res.status(403).json({
+            message: 'Access denied: You are only authorized to view your own complaints or complaints you have upvoted.',
+          });
+          return;
+        }
+      }
     }
 
     const sanitized = sanitizeComplaint(complaint, req.user);
@@ -631,12 +712,14 @@ export const assignComplaint = async (req: AuthRequest, res: Response): Promise<
     if (priority) complaint.priority = priority as ComplaintPriority;
 
     let staffName = '';
+    let assignedStaffUser: any = null;
     if (staffId) {
       const staffUser = await User.findById(staffId);
       if (staffUser) {
         complaint.assignedStaff = staffUser._id as any;
         complaint.assignedStaffName = staffUser.name;
         staffName = staffUser.name;
+        assignedStaffUser = staffUser;
       }
     }
 
@@ -651,6 +734,13 @@ export const assignComplaint = async (req: AuthRequest, res: Response): Promise<
 
     await complaint.save();
     emitComplaintAssigned(complaint);
+
+    // Official Meta WhatsApp Real-Time Notification to Assigned Technician
+    if (assignedStaffUser) {
+      notifyTechnicianAssignedAsync(complaint, assignedStaffUser);
+      CentralNotificationService.onComplaintAssigned(complaint, assignedStaffUser);
+    }
+
     res.status(200).json({ message: 'Complaint assigned successfully.', complaint });
   } catch (error: any) {
     res.status(500).json({ message: error.message || 'Error assigning complaint.' });
@@ -706,6 +796,29 @@ export const updateStatus = async (req: AuthRequest, res: Response): Promise<voi
       return;
     }
 
+    if (req.user.role === 'STAFF') {
+      const staffIdStr = req.user.userId;
+      const assignedStaffId = complaint.assignedStaff?.toString();
+
+      // If assigned to another technician, prevent modification
+      if (assignedStaffId && assignedStaffId !== staffIdStr) {
+        res.status(403).json({
+          message: `Access denied: This task is assigned to technician ${complaint.assignedStaffName || 'another staff member'}. Tasks assigned to other technicians cannot be modified.`,
+        });
+        return;
+      }
+
+      // If not yet assigned to an individual technician, verify department match
+      if (!assignedStaffId && complaint.assignedDepartment && req.user.department) {
+        if (!isDeptMatch(complaint.assignedDepartment, req.user.department)) {
+          res.status(403).json({
+            message: `Access denied: This task is assigned to ${complaint.assignedDepartment}. You can only accept tasks for ${req.user.department}.`,
+          });
+          return;
+        }
+      }
+    }
+
     complaint.status = status as ComplaintStatus;
 
     if (status === 'Accepted' && req.user.role === 'STAFF') {
@@ -723,6 +836,11 @@ export const updateStatus = async (req: AuthRequest, res: Response): Promise<voi
 
     await complaint.save();
     emitComplaintStatusChanged(complaint);
+
+    // Official Meta WhatsApp Real-Time Notification for Status Changes
+    notifyComplaintStatusUpdatedAsync(complaint, status as string, remarks);
+    CentralNotificationService.onComplaintStatusChanged(complaint, status as string, remarks);
+
     res.status(200).json({ message: `Status updated to ${status}.`, complaint });
   } catch (error: any) {
     res.status(500).json({ message: error.message || 'Error updating status.' });
@@ -755,6 +873,32 @@ export const resolveComplaint = async (req: AuthRequest, res: Response): Promise
       return;
     }
 
+    if (req.user.role === 'STAFF') {
+      const staffIdStr = req.user.userId;
+      const assignedStaffId = complaint.assignedStaff?.toString();
+
+      if (assignedStaffId && assignedStaffId !== staffIdStr) {
+        res.status(403).json({
+          message: `Access denied: Only the assigned technician (${complaint.assignedStaffName || 'assigned technician'}) can submit resolution proof and mark this task as resolved.`,
+        });
+        return;
+      }
+
+      if (!assignedStaffId && complaint.assignedDepartment && req.user.department) {
+        if (!isDeptMatch(complaint.assignedDepartment, req.user.department)) {
+          res.status(403).json({
+            message: `Access denied: This task belongs to ${complaint.assignedDepartment}.`,
+          });
+          return;
+        }
+      }
+    }
+
+    if (req.user.role === 'STAFF') {
+      complaint.assignedStaff = req.user.userId as any;
+      complaint.assignedStaffName = req.user.name;
+    }
+
     complaint.afterImages = afterImages;
     complaint.resolutionNotes = resolutionNotes || 'Work completed by technician.';
     complaint.status = 'Resolved';
@@ -769,6 +913,11 @@ export const resolveComplaint = async (req: AuthRequest, res: Response): Promise
 
     await complaint.save();
     emitComplaintStatusChanged(complaint);
+
+    // Official Meta WhatsApp Real-Time Notification for Work Completion (Pending Verification)
+    notifyComplaintStatusUpdatedAsync(complaint, 'Resolved');
+    CentralNotificationService.onComplaintStatusChanged(complaint, 'Resolved', resolutionNotes);
+
     res.status(200).json({ message: 'Complaint marked as Resolved. Pending student verification.', complaint });
   } catch (error: any) {
     res.status(500).json({ message: error.message || 'Error resolving complaint.' });
@@ -822,6 +971,11 @@ export const verifyComplaint = async (req: AuthRequest, res: Response): Promise<
       });
       await complaint.save();
       emitComplaintStatusChanged(complaint);
+
+      // Official Meta WhatsApp Real-Time Notification on Ticket Re-opened
+      notifyComplaintStatusUpdatedAsync(complaint, 'In Progress', 'Re-opened by reporter');
+      CentralNotificationService.onComplaintStatusChanged(complaint, 'In Progress', comment || 'Re-opened by reporter');
+
       res.status(200).json({ message: 'Complaint re-opened for further maintenance.', complaint });
       return;
     }
@@ -845,6 +999,11 @@ export const verifyComplaint = async (req: AuthRequest, res: Response): Promise<
 
     await complaint.save();
     emitComplaintStatusChanged(complaint);
+
+    // Official Meta WhatsApp Real-Time Notification on Ticket Verification & Closure
+    notifyComplaintStatusUpdatedAsync(complaint, 'Closed');
+    CentralNotificationService.onComplaintStatusChanged(complaint, 'Closed', comment || 'Verified and closed');
+
     res.status(200).json({ message: 'Thank you! Complaint verified and closed successfully.', complaint });
   } catch (error: any) {
     res.status(500).json({ message: error.message || 'Error verifying complaint.' });

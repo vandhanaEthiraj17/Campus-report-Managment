@@ -6,71 +6,55 @@ import {
   GraduationCap,
   Lock,
   ArrowRight,
-  Calendar,
-  CheckCircle2,
   ShieldAlert,
   Wrench,
   Shield,
-  Sparkles,
+  Phone,
+  Mail,
+  RotateCw,
 } from 'lucide-react';
 import type { UserRole } from '../../types';
 
 export const LoginPage: React.FC = () => {
-  const { login, verifyIdentity, register } = useAuth();
+  const { login, register } = useAuth();
 
   // Tab State: 'signin' | 'register'
   const [activeTab, setActiveTab] = useState<'signin' | 'register'>('signin');
 
-  // Selected Role: Supports STUDENT, FACULTY, STAFF, ADMIN for signin; STUDENT and FACULTY for registration
+  // Selected Role: Supports STUDENT, FACULTY, STAFF, ADMIN for signin; STUDENT, FACULTY for registration
   const [selectedRole, setSelectedRole] = useState<UserRole>('STUDENT');
 
   // Input states
-  const [identifier, setIdentifier] = useState('6176AC21UCS143');
-  const [password, setPassword] = useState('password123');
-  const [dob, setDob] = useState('');
+  const [identifier, setIdentifier] = useState(''); // For signin
+  const [regIdentifier, setRegIdentifier] = useState(''); // Register Number / Faculty ID for registration
+  const [name, setName] = useState(''); // Full Name
+  const [mobile, setMobile] = useState(''); // Mobile Number
+  const [email, setEmail] = useState(''); // Campus Email
+  const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
-
-  // Identity Verification Step State: 'verify' | 'createPassword'
-  const [verificationStep, setVerificationStep] = useState<'verify' | 'createPassword'>('verify');
-  const [verifiedMember, setVerifiedMember] = useState<{
-    name: string;
-    department: string;
-    identifier: string;
-    role: string;
-  } | null>(null);
 
   const [isLoading, setIsLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
 
+  // Background scene switcher
+  const [currentBg, setCurrentBg] = useState('/campus_main.png');
+
   const handleTabChange = (tab: 'signin' | 'register') => {
     setActiveTab(tab);
     setErrorMsg('');
     setSuccessMsg('');
-    setVerificationStep('verify');
-    setVerifiedMember(null);
-    if (tab === 'register') {
-      setIdentifier('');
-      setPassword('');
-      setConfirmPassword('');
-      if (selectedRole === 'STAFF' || selectedRole === 'ADMIN') {
-        setSelectedRole('STUDENT');
-      }
-    } else {
-      // Prefill valid credentials for the selected role
-      if (selectedRole === 'STUDENT') {
-        setIdentifier('6176AC21UCS143');
-        setPassword('password123');
-      } else if (selectedRole === 'FACULTY') {
-        setIdentifier('FAC-CSE-001');
-        setPassword('password123');
-      } else if (selectedRole === 'STAFF') {
-        setIdentifier('STAFF-ELEC-001');
-        setPassword('password123');
-      } else if (selectedRole === 'ADMIN') {
-        setIdentifier('ADMIN-001');
-        setPassword('password123');
-      }
+    setIdentifier('');
+    setRegIdentifier('');
+    setName('');
+    setMobile('');
+    setEmail('');
+    setPassword('');
+    setConfirmPassword('');
+
+    // If switching to register, restrict role to STUDENT or FACULTY
+    if (tab === 'register' && selectedRole !== 'STUDENT' && selectedRole !== 'FACULTY') {
+      setSelectedRole('STUDENT');
     }
   };
 
@@ -78,48 +62,6 @@ export const LoginPage: React.FC = () => {
     setSelectedRole(role);
     setErrorMsg('');
     setSuccessMsg('');
-    if (activeTab === 'signin') {
-      if (role === 'STUDENT') {
-        setIdentifier('6176AC21UCS143');
-        setPassword('password123');
-      } else if (role === 'FACULTY') {
-        setIdentifier('FAC-CSE-001');
-        setPassword('password123');
-      } else if (role === 'STAFF') {
-        setIdentifier('STAFF-ELEC-001');
-        setPassword('password123');
-      } else if (role === 'ADMIN') {
-        setIdentifier('ADMIN-001');
-        setPassword('password123');
-      }
-    }
-  };
-
-  const handleQuickLogin = async (id: string, pass: string, role: UserRole) => {
-    setIdentifier(id);
-    setPassword(pass);
-    setSelectedRole(role);
-    setIsLoading(true);
-    setErrorMsg('');
-    setSuccessMsg('');
-    try {
-      await login(id, pass, role);
-    } catch (err: any) {
-      console.error('Quick login error:', err);
-      const isNetworkOrProxy =
-        err.message?.includes('Network') ||
-        err.code === 'ERR_BAD_RESPONSE' ||
-        err.code === 'ERR_NETWORK' ||
-        (err.response?.status && err.response.status >= 500 && !err.response.data?.message);
-      setErrorMsg(
-        err.response?.data?.message ||
-        (isNetworkOrProxy
-          ? 'Cannot connect to backend server. Please verify the backend service is running on port 5000.'
-          : `Failed to sign in as ${role}`)
-      );
-    } finally {
-      setIsLoading(false);
-    }
   };
 
   // Sign In submit handler
@@ -129,15 +71,7 @@ export const LoginPage: React.FC = () => {
     setSuccessMsg('');
 
     if (!identifier.trim()) {
-      setErrorMsg(
-        selectedRole === 'STUDENT'
-          ? 'Please enter your Register Number or College Email.'
-          : selectedRole === 'FACULTY'
-          ? 'Please enter your Faculty ID or College Email.'
-          : selectedRole === 'STAFF'
-          ? 'Please enter your Staff ID or Email.'
-          : 'Please enter your Admin ID or Email.'
-      );
+      setErrorMsg('Please enter your Mobile Number, Register Number, or Email.');
       return;
     }
 
@@ -160,59 +94,38 @@ export const LoginPage: React.FC = () => {
         err.response?.data?.message ||
         (isNetworkOrProxy
           ? 'Cannot connect to backend server. Please verify the backend service is running on port 5000.'
-          : 'Invalid ID, Register Number, or password. Please try again.')
+          : 'Invalid Mobile Number, ID, or password. Please try again.')
       );
     } finally {
       setIsLoading(false);
     }
   };
 
-  // Registration Step 1: Verify Identity
-  const handleVerifyIdentity = async (e: React.FormEvent) => {
+  // Direct Student & Faculty Account Creation submit handler
+  const handleCreateAccount = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg('');
     setSuccessMsg('');
 
-    if (!identifier.trim()) {
-      setErrorMsg(
-        selectedRole === 'STUDENT'
-          ? 'Please enter your Register Number.'
-          : 'Please enter your Faculty ID.'
-      );
+    if (selectedRole !== 'STUDENT' && selectedRole !== 'FACULTY') {
+      setErrorMsg('Self-registration is available for Students and Faculty only.');
       return;
     }
 
-    if (!dob) {
-      setErrorMsg('Please select or enter your Date of Birth.');
+    if (!name.trim()) {
+      setErrorMsg('Please enter your Full Name.');
       return;
     }
 
-    setIsLoading(true);
-    try {
-      const res = await verifyIdentity(identifier.trim(), dob, selectedRole);
-      if (res.success) {
-        setVerifiedMember({
-          name: res.name,
-          department: res.department,
-          identifier: res.identifier,
-          role: res.role,
-        });
-        setVerificationStep('createPassword');
-        setSuccessMsg('Identity Verified Successfully ✓');
-      }
-    } catch (err: any) {
-      setErrorMsg(
-        err.response?.data?.message || 'Your details were not found in the approved campus records.'
-      );
-    } finally {
-      setIsLoading(false);
+    if (!regIdentifier.trim()) {
+      setErrorMsg(selectedRole === 'STUDENT' ? 'Please enter your Student Register Number.' : 'Please enter your Faculty ID.');
+      return;
     }
-  };
 
-  // Registration Step 2: Create Password
-  const handleCreateAccount = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setErrorMsg('');
+    if (!mobile.trim() || mobile.replace(/\D/g, '').length < 10) {
+      setErrorMsg('Please enter a valid 10-digit Mobile Number.');
+      return;
+    }
 
     if (!password) {
       setErrorMsg('Please enter a password.');
@@ -232,70 +145,35 @@ export const LoginPage: React.FC = () => {
     setIsLoading(true);
     try {
       await register({
-        identifier: identifier.trim(),
-        dob,
+        identifier: regIdentifier.trim().toUpperCase(),
+        name: name.trim(),
+        mobile: mobile.trim(),
+        email: email.trim() || `${regIdentifier.trim().toLowerCase()}@campus.edu`,
         password,
         confirmPassword,
         role: selectedRole,
       });
+      setSuccessMsg('Account created and saved to Excel roster successfully! Redirecting...');
     } catch (err: any) {
-      setErrorMsg(err.response?.data?.message || 'Failed to create account. Please try again.');
+      console.error('Registration Error:', err);
+      setErrorMsg(err.response?.data?.message || 'Failed to complete registration. Please check your details.');
     } finally {
       setIsLoading(false);
     }
   };
 
-  const getIdentifierLabel = () => {
-    switch (selectedRole) {
-      case 'STUDENT':
-        return activeTab === 'signin' ? 'Register Number or College Email' : 'Register Number';
-      case 'FACULTY':
-        return activeTab === 'signin' ? 'Faculty ID or College Email' : 'Faculty ID';
-      case 'STAFF':
-        return 'Technician Staff ID or Email';
-      case 'ADMIN':
-        return 'Admin ID or Email';
-      default:
-        return 'Register Number or Email';
-    }
-  };
-
-  const getIdentifierPlaceholder = () => {
-    switch (selectedRole) {
-      case 'STUDENT':
-        return activeTab === 'signin'
-          ? 'e.g. 6176AC21UCS143 or vandhana@adhiyamaan.ac.in'
-          : 'e.g. 6176AC21UCS143';
-      case 'FACULTY':
-        return 'e.g. FAC-CSE-001 or faculty@campus.edu';
-      case 'STAFF':
-        return 'e.g. STAFF-ELEC-001 or elec.staff@campus.edu';
-      case 'ADMIN':
-        return 'e.g. ADMIN-001 or admin@campus.edu';
-      default:
-        return 'Enter your identifier';
-    }
-  };
-
-  const [currentBg, setCurrentBg] = useState<string>('/campus_background.png');
-
   return (
-    <div className="min-h-screen relative flex items-center justify-center p-4 selection:bg-blue-500 selection:text-white">
-      {/* Background Image Overlay with Smooth Fade */}
-      <div
-        className="fixed inset-0 z-0 bg-cover bg-center bg-no-repeat transition-all duration-700 pointer-events-none"
-        style={{
-          backgroundImage: `url('${currentBg}')`,
-          filter: 'blur(2px)',
-          transform: 'scale(1.02)',
-        }}
-      />
-      <div className="fixed inset-0 z-0 bg-slate-900/35 backdrop-blur-xs pointer-events-none" />
+    <div
+      className="min-h-screen relative flex items-center justify-center p-4 bg-cover bg-center transition-all duration-700 font-sans"
+      style={{ backgroundImage: `url(${currentBg})` }}
+    >
+      {/* Background Dim & Backdrop Blur */}
+      <div className="absolute inset-0 bg-slate-950/65 backdrop-blur-[3px]" />
 
-      {/* Campus Wallpaper Selector Pills (Floating at bottom-right) */}
-      <div className="fixed bottom-4 right-4 z-20 hidden sm:flex items-center gap-2 bg-black/50 backdrop-blur-md p-1.5 rounded-2xl border border-white/20 text-white shadow-xl">
-        <span className="text-[10px] font-bold px-2 uppercase tracking-wider text-slate-300">
-          Campus View:
+      {/* Campus Location Environment Switcher */}
+      <div className="absolute top-4 left-4 z-20 hidden md:flex items-center gap-1.5 bg-black/40 backdrop-blur-md px-3 py-1.5 rounded-2xl border border-white/10 shadow-lg text-white">
+        <span className="text-[10px] text-slate-400 font-bold uppercase tracking-wider mr-1">
+          Scene:
         </span>
         <button
           type="button"
@@ -332,7 +210,7 @@ export const LoginPage: React.FC = () => {
         </button>
       </div>
 
-      {/* Main Login Card */}
+      {/* Main Login / Registration Card */}
       <div className="relative z-10 w-full max-w-md bg-white/95 backdrop-blur-xl rounded-3xl shadow-2xl border border-white/60 p-6 sm:p-8 transition-all my-8">
         {/* Brand Header */}
         <div className="flex flex-col items-center text-center mb-6">
@@ -373,129 +251,94 @@ export const LoginPage: React.FC = () => {
         </div>
 
         {/* Role Selector */}
-        {verificationStep !== 'createPassword' && (
-          <div className="mb-5">
-            <label className="text-[11px] font-bold text-slate-500 uppercase tracking-wider block mb-2">
-              USER TYPE
-            </label>
-            {activeTab === 'signin' ? (
-              <>
-                <div className="grid grid-cols-4 gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => handleRoleSelect('STUDENT')}
-                    className={`py-2 px-1 rounded-xl border text-[11px] font-bold flex flex-col items-center justify-center gap-1 transition-all cursor-pointer ${
-                      selectedRole === 'STUDENT'
-                        ? 'bg-blue-50 border-blue-500 text-blue-700 shadow-xs'
-                        : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
-                    }`}
-                  >
-                    <GraduationCap className="h-4 w-4 text-blue-600" />
-                    <span>Student</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleRoleSelect('FACULTY')}
-                    className={`py-2 px-1 rounded-xl border text-[11px] font-bold flex flex-col items-center justify-center gap-1 transition-all cursor-pointer ${
-                      selectedRole === 'FACULTY'
-                        ? 'bg-indigo-50 border-indigo-500 text-indigo-700 shadow-xs'
-                        : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
-                    }`}
-                  >
-                    <User className="h-4 w-4 text-indigo-600" />
-                    <span>Faculty</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleRoleSelect('STAFF')}
-                    className={`py-2 px-1 rounded-xl border text-[11px] font-bold flex flex-col items-center justify-center gap-1 transition-all cursor-pointer ${
-                      selectedRole === 'STAFF'
-                        ? 'bg-amber-50 border-amber-500 text-amber-700 shadow-xs'
-                        : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
-                    }`}
-                  >
-                    <Wrench className="h-4 w-4 text-amber-600" />
-                    <span>Staff</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleRoleSelect('ADMIN')}
-                    className={`py-2 px-1 rounded-xl border text-[11px] font-bold flex flex-col items-center justify-center gap-1 transition-all cursor-pointer ${
-                      selectedRole === 'ADMIN'
-                        ? 'bg-rose-50 border-rose-500 text-rose-700 shadow-xs'
-                        : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
-                    }`}
-                  >
-                    <Shield className="h-4 w-4 text-rose-600" />
-                    <span>Admin</span>
-                  </button>
-                </div>
+        <div className="mb-5">
+          <label className="text-[11px] font-bold text-slate-500 uppercase tracking-wider block mb-2">
+            SELECT ROLE
+          </label>
+          {activeTab === 'signin' ? (
+            /* Sign In: All 4 Roles Available */
+            <div className="grid grid-cols-4 gap-1.5">
+              <button
+                type="button"
+                onClick={() => handleRoleSelect('STUDENT')}
+                className={`py-2 px-1 rounded-xl border text-[11px] font-bold flex flex-col items-center justify-center gap-1 transition-all cursor-pointer ${
+                  selectedRole === 'STUDENT'
+                    ? 'bg-blue-50 border-blue-500 text-blue-700 shadow-xs'
+                    : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+                }`}
+              >
+                <GraduationCap className="h-4 w-4 text-blue-600" />
+                <span>Student</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleRoleSelect('FACULTY')}
+                className={`py-2 px-1 rounded-xl border text-[11px] font-bold flex flex-col items-center justify-center gap-1 transition-all cursor-pointer ${
+                  selectedRole === 'FACULTY'
+                    ? 'bg-indigo-50 border-indigo-500 text-indigo-700 shadow-xs'
+                    : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+                }`}
+              >
+                <User className="h-4 w-4 text-indigo-600" />
+                <span>Faculty</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleRoleSelect('STAFF')}
+                className={`py-2 px-1 rounded-xl border text-[11px] font-bold flex flex-col items-center justify-center gap-1 transition-all cursor-pointer ${
+                  selectedRole === 'STAFF'
+                    ? 'bg-amber-50 border-amber-500 text-amber-700 shadow-xs'
+                    : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+                }`}
+              >
+                <Wrench className="h-4 w-4 text-amber-600" />
+                <span>Technician</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleRoleSelect('ADMIN')}
+                className={`py-2 px-1 rounded-xl border text-[11px] font-bold flex flex-col items-center justify-center gap-1 transition-all cursor-pointer ${
+                  selectedRole === 'ADMIN'
+                    ? 'bg-rose-50 border-rose-500 text-rose-700 shadow-xs'
+                    : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+                }`}
+              >
+                <Shield className="h-4 w-4 text-rose-600" />
+                <span>Admin</span>
+              </button>
+            </div>
+          ) : (
+            /* Create Account: ONLY Student and Faculty (Admins & Technicians are permanent) */
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => handleRoleSelect('STUDENT')}
+                className={`py-2.5 px-3 rounded-xl border text-xs font-bold flex items-center justify-center gap-2 transition-all cursor-pointer ${
+                  selectedRole === 'STUDENT'
+                    ? 'bg-blue-50 border-blue-500 text-blue-700 shadow-xs'
+                    : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+                }`}
+              >
+                <GraduationCap className="h-4.5 w-4.5 text-blue-600" />
+                <span>Student</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleRoleSelect('FACULTY')}
+                className={`py-2.5 px-3 rounded-xl border text-xs font-bold flex items-center justify-center gap-2 transition-all cursor-pointer ${
+                  selectedRole === 'FACULTY'
+                    ? 'bg-indigo-50 border-indigo-500 text-indigo-700 shadow-xs'
+                    : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+                }`}
+              >
+                <User className="h-4.5 w-4.5 text-indigo-600" />
+                <span>Faculty</span>
+              </button>
+            </div>
+          )}
+        </div>
 
-                {/* Instant One-Click Role Launch Action */}
-                <button
-                  type="button"
-                  onClick={() => {
-                    const id =
-                      selectedRole === 'FACULTY'
-                        ? 'FAC-CSE-001'
-                        : selectedRole === 'STAFF'
-                        ? 'STAFF-ELEC-001'
-                        : selectedRole === 'ADMIN'
-                        ? 'ADMIN-001'
-                        : '6176AC21UCS143';
-                    handleQuickLogin(id, 'password123', selectedRole);
-                  }}
-                  disabled={isLoading}
-                  className="w-full mt-2.5 py-2 px-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs shadow-md flex items-center justify-center gap-2 transition-all cursor-pointer"
-                >
-                  <Sparkles className="h-3.5 w-3.5 text-amber-400" />
-                  <span>
-                    {isLoading
-                      ? 'Launching...'
-                      : `Instant Launch ${
-                          selectedRole === 'STUDENT'
-                            ? 'Student'
-                            : selectedRole === 'FACULTY'
-                            ? 'Faculty'
-                            : selectedRole === 'STAFF'
-                            ? 'Technician Staff'
-                            : 'Campus Admin'
-                        } View →`}
-                  </span>
-                </button>
-              </>
-            ) : (
-              <div className="grid grid-cols-2 gap-3">
-                <button
-                  type="button"
-                  onClick={() => handleRoleSelect('STUDENT')}
-                  className={`py-2.5 px-3 rounded-xl border text-xs font-bold flex items-center justify-center gap-2 transition-all cursor-pointer ${
-                    selectedRole === 'STUDENT'
-                      ? 'bg-blue-50 border-blue-500 text-blue-700 shadow-sm'
-                      : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
-                  }`}
-                >
-                  <GraduationCap className="h-4 w-4 text-blue-600" />
-                  Student
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleRoleSelect('FACULTY')}
-                  className={`py-2.5 px-3 rounded-xl border text-xs font-bold flex items-center justify-center gap-2 transition-all cursor-pointer ${
-                    selectedRole === 'FACULTY'
-                      ? 'bg-indigo-50 border-indigo-500 text-indigo-700 shadow-sm'
-                      : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
-                  }`}
-                >
-                  <User className="h-4 w-4 text-indigo-600" />
-                  Faculty
-                </button>
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* Alert Notifications */}
+        {/* Error and Success Banners */}
         {errorMsg && (
           <div className="mb-4 p-3 bg-rose-50 border border-rose-200 rounded-xl text-rose-700 text-xs font-medium flex items-center gap-2 animate-in fade-in duration-200">
             <ShieldAlert className="h-4 w-4 text-rose-500 shrink-0" />
@@ -504,40 +347,57 @@ export const LoginPage: React.FC = () => {
         )}
 
         {successMsg && (
-          <div className="mb-4 p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-emerald-700 text-xs font-semibold flex items-center gap-2 animate-in fade-in duration-200">
-            <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
+          <div className="mb-4 p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-emerald-800 text-xs font-medium flex items-center gap-2 animate-in fade-in duration-200">
+            <div className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
             <span>{successMsg}</span>
           </div>
         )}
 
-        {/* SIGN IN TAB */}
+        {/* TAB 1: SIGN IN FORM */}
         {activeTab === 'signin' && (
           <form onSubmit={handleSignIn} className="space-y-4">
             <div>
               <label className="text-xs font-semibold text-slate-700 block mb-1">
-                {getIdentifierLabel()}
+                {selectedRole === 'STUDENT'
+                  ? 'Student Register Number, Mobile, or Email'
+                  : selectedRole === 'FACULTY'
+                  ? 'Faculty ID, Mobile, or Email'
+                  : selectedRole === 'ADMIN'
+                  ? 'Admin ID, Mobile, or Email'
+                  : 'Technician Staff ID, Mobile, or Email'}
               </label>
               <div className="relative">
+                <User className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
                 <input
                   type="text"
                   value={identifier}
                   onChange={(e) => setIdentifier(e.target.value)}
-                  placeholder={getIdentifierPlaceholder()}
-                  className="w-full glass-input rounded-xl px-3.5 py-2.5 text-xs font-medium bg-slate-50/50 border border-slate-200 focus:border-blue-500 focus:bg-white transition-all outline-none"
+                  placeholder={
+                    selectedRole === 'STUDENT'
+                      ? 'e.g. 6176AC21UCS143 or Mobile'
+                      : selectedRole === 'FACULTY'
+                      ? 'e.g. FAC-CSE-001 or Mobile'
+                      : selectedRole === 'ADMIN'
+                      ? 'e.g. ADMIN-001, ADMIN-002, or 919952912177'
+                      : 'e.g. STAFF-PLUMB-001 or 9876500001'
+                  }
+                  className="w-full glass-input rounded-xl pl-10 pr-3.5 py-2.5 text-xs bg-slate-50/50 border border-slate-200 focus:border-blue-500 focus:bg-white transition-all outline-none"
                   required
                 />
               </div>
             </div>
 
             <div>
-              <label className="text-xs font-semibold text-slate-700 block mb-1">Password</label>
+              <label className="text-xs font-semibold text-slate-700 block mb-1">
+                Password
+              </label>
               <div className="relative">
                 <Lock className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
                 <input
                   type="password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  placeholder="••••••••"
+                  placeholder="Enter your password"
                   className="w-full glass-input rounded-xl pl-10 pr-3.5 py-2.5 text-xs bg-slate-50/50 border border-slate-200 focus:border-blue-500 focus:bg-white transition-all outline-none"
                   required
                 />
@@ -547,200 +407,153 @@ export const LoginPage: React.FC = () => {
             <button
               type="submit"
               disabled={isLoading}
-              className="w-full py-3 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white font-bold text-xs shadow-lg shadow-blue-500/25 disabled:opacity-60 flex items-center justify-center gap-2 transition-all cursor-pointer mt-2"
+              className="w-full py-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs shadow-lg shadow-blue-500/25 disabled:opacity-60 flex items-center justify-center gap-2 transition-all cursor-pointer mt-2"
             >
-              {isLoading ? 'Signing In...' : 'Sign In to Campus Portal'}
-              <ArrowRight className="h-4 w-4" />
+              {isLoading ? (
+                <>
+                  <RotateCw className="h-4 w-4 animate-spin" />
+                  <span>Signing in...</span>
+                </>
+              ) : (
+                <>
+                  <span>Sign In to SmartCampus</span>
+                  <ArrowRight className="h-4 w-4" />
+                </>
+              )}
             </button>
           </form>
         )}
 
-        {/* CREATE ACCOUNT TAB */}
+        {/* TAB 2: CREATE ACCOUNT FORM (Direct Student & Faculty Account Creation) */}
         {activeTab === 'register' && (
-          <>
-            {/* STEP 1: IDENTITY VERIFICATION */}
-            {verificationStep === 'verify' && (
-              <form onSubmit={handleVerifyIdentity} className="space-y-4">
-                <div>
-                  <label className="text-xs font-semibold text-slate-700 block mb-1">
-                    {selectedRole === 'STUDENT' ? 'Register Number' : 'Faculty ID'}
-                  </label>
-                  <input
-                    type="text"
-                    value={identifier}
-                    onChange={(e) => setIdentifier(e.target.value)}
-                    placeholder={
-                      selectedRole === 'STUDENT'
-                        ? 'e.g. 6176AC21UCS143 or 6176AC21UCS170'
-                        : 'e.g. FAC-CSE-001'
-                    }
-                    className="w-full glass-input rounded-xl px-3.5 py-2.5 text-xs uppercase font-medium bg-slate-50/50 border border-slate-200 focus:border-blue-500 focus:bg-white transition-all outline-none"
-                    required
-                  />
-                </div>
+          <form onSubmit={handleCreateAccount} className="space-y-3.5">
+            {/* Full Name */}
+            <div>
+              <label className="text-xs font-semibold text-slate-700 block mb-1">
+                Full Name *
+              </label>
+              <div className="relative">
+                <User className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
+                <input
+                  type="text"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder="Enter your full name"
+                  className="w-full glass-input rounded-xl pl-10 pr-3.5 py-2.5 text-xs bg-slate-50/50 border border-slate-200 focus:border-blue-500 focus:bg-white transition-all outline-none"
+                  required
+                />
+              </div>
+            </div>
 
-                <div>
-                  <label className="text-xs font-semibold text-slate-700 block mb-1">
-                    Date of Birth
-                  </label>
-                  <div className="relative">
-                    <Calendar className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
-                    <input
-                      type="date"
-                      value={dob}
-                      onChange={(e) => setDob(e.target.value)}
-                      className="w-full glass-input rounded-xl pl-10 pr-3.5 py-2.5 text-xs bg-slate-50/50 border border-slate-200 focus:border-blue-500 focus:bg-white transition-all outline-none"
-                      required
-                    />
-                  </div>
-                </div>
+            {/* Student Register Number or Faculty ID */}
+            <div>
+              <label className="text-xs font-semibold text-slate-700 block mb-1">
+                {selectedRole === 'STUDENT' ? 'Student Register Number *' : 'Faculty ID *'}
+              </label>
+              <div className="relative">
+                <GraduationCap className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
+                <input
+                  type="text"
+                  value={regIdentifier}
+                  onChange={(e) => setRegIdentifier(e.target.value)}
+                  placeholder={selectedRole === 'STUDENT' ? 'e.g. 6176AC21UCS143' : 'e.g. FAC-CSE-001'}
+                  className="w-full glass-input rounded-xl pl-10 pr-3.5 py-2.5 text-xs font-mono font-bold bg-slate-50/50 border border-slate-200 focus:border-blue-500 focus:bg-white transition-all outline-none uppercase"
+                  required
+                />
+              </div>
+            </div>
 
-                <button
-                  type="submit"
-                  disabled={isLoading}
-                  className="w-full py-3 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white font-bold text-xs shadow-lg shadow-blue-500/25 disabled:opacity-60 flex items-center justify-center gap-2 transition-all cursor-pointer mt-2"
-                >
-                  {isLoading ? 'Verifying Identity...' : 'Verify My Identity'}
+            {/* Mobile Number */}
+            <div>
+              <label className="text-xs font-semibold text-slate-700 block mb-1">
+                Mobile Number *
+              </label>
+              <div className="relative">
+                <Phone className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
+                <input
+                  type="tel"
+                  value={mobile}
+                  onChange={(e) => setMobile(e.target.value)}
+                  placeholder="Enter 10-digit mobile number"
+                  className="w-full glass-input rounded-xl pl-10 pr-3.5 py-2.5 text-xs bg-slate-50/50 border border-slate-200 focus:border-blue-500 focus:bg-white transition-all outline-none"
+                  required
+                />
+              </div>
+            </div>
+
+            {/* Email (Optional, auto-generated if left blank) */}
+            <div>
+              <label className="text-xs font-semibold text-slate-700 block mb-1">
+                Campus Email <span className="text-slate-400 font-normal">(Optional)</span>
+              </label>
+              <div className="relative">
+                <Mail className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
+                <input
+                  type="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder={selectedRole === 'STUDENT' ? 'e.g. yourname@campus.edu' : 'e.g. faculty@campus.edu'}
+                  className="w-full glass-input rounded-xl pl-10 pr-3.5 py-2.5 text-xs bg-slate-50/50 border border-slate-200 focus:border-blue-500 focus:bg-white transition-all outline-none"
+                />
+              </div>
+            </div>
+
+            {/* Password */}
+            <div>
+              <label className="text-xs font-semibold text-slate-700 block mb-1">
+                Create Password *
+              </label>
+              <div className="relative">
+                <Lock className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
+                <input
+                  type="password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="Create password (min. 6 characters)"
+                  className="w-full glass-input rounded-xl pl-10 pr-3.5 py-2.5 text-xs bg-slate-50/50 border border-slate-200 focus:border-blue-500 focus:bg-white transition-all outline-none"
+                  required
+                />
+              </div>
+            </div>
+
+            {/* Confirm Password */}
+            <div>
+              <label className="text-xs font-semibold text-slate-700 block mb-1">
+                Confirm Password *
+              </label>
+              <div className="relative">
+                <Lock className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
+                <input
+                  type="password"
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  placeholder="Re-enter password to confirm"
+                  className="w-full glass-input rounded-xl pl-10 pr-3.5 py-2.5 text-xs bg-slate-50/50 border border-slate-200 focus:border-blue-500 focus:bg-white transition-all outline-none"
+                  required
+                />
+              </div>
+            </div>
+
+            {/* Submit Button */}
+            <button
+              type="submit"
+              disabled={isLoading}
+              className="w-full py-3 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white font-bold text-xs shadow-lg shadow-blue-500/25 disabled:opacity-60 flex items-center justify-center gap-2 transition-all cursor-pointer mt-3"
+            >
+              {isLoading ? (
+                <>
+                  <RotateCw className="h-4 w-4 animate-spin" />
+                  <span>Creating Account...</span>
+                </>
+              ) : (
+                <>
+                  <span>Create Account & Access Portal</span>
                   <ArrowRight className="h-4 w-4" />
-                </button>
-              </form>
-            )}
-
-            {/* STEP 2: CREATE PASSWORD (AFTER IDENTITY VERIFIED) */}
-            {verificationStep === 'createPassword' && verifiedMember && (
-              <form onSubmit={handleCreateAccount} className="space-y-4">
-                {/* Verified Identity Card */}
-                <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-1 text-xs">
-                  <div className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
-                    Verified Campus Member
-                  </div>
-                  <p className="font-bold text-slate-800 text-sm">{verifiedMember.name}</p>
-                  <p className="text-slate-600">
-                    ID: <span className="font-mono font-semibold">{verifiedMember.identifier}</span>{' '}
-                    | Dept: <span className="font-semibold">{verifiedMember.department}</span>
-                  </p>
-                </div>
-
-                <div>
-                  <label className="text-xs font-semibold text-slate-700 block mb-1">
-                    Create Password
-                  </label>
-                  <div className="relative">
-                    <Lock className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
-                    <input
-                      type="password"
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      placeholder="••••••••"
-                      className="w-full glass-input rounded-xl pl-10 pr-3.5 py-2.5 text-xs bg-slate-50/50 border border-slate-200 focus:border-blue-500 focus:bg-white transition-all outline-none"
-                      required
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <label className="text-xs font-semibold text-slate-700 block mb-1">
-                    Confirm Password
-                  </label>
-                  <div className="relative">
-                    <Lock className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
-                    <input
-                      type="password"
-                      value={confirmPassword}
-                      onChange={(e) => setConfirmPassword(e.target.value)}
-                      placeholder="••••••••"
-                      className="w-full glass-input rounded-xl pl-10 pr-3.5 py-2.5 text-xs bg-slate-50/50 border border-slate-200 focus:border-blue-500 focus:bg-white transition-all outline-none"
-                      required
-                    />
-                  </div>
-                </div>
-
-                <button
-                  type="submit"
-                  disabled={isLoading}
-                  className="w-full py-3 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white font-bold text-xs shadow-lg shadow-blue-500/25 disabled:opacity-60 flex items-center justify-center gap-2 transition-all cursor-pointer mt-2"
-                >
-                  {isLoading ? 'Creating Account...' : 'Create Account'}
-                  <ArrowRight className="h-4 w-4" />
-                </button>
-              </form>
-            )}
-          </>
+                </>
+              )}
+            </button>
+          </form>
         )}
-
-        {/* Quick Test Demo Credentials Bar */}
-        <div className="mt-6 pt-5 border-t border-slate-100">
-          <div className="flex items-center justify-between mb-2">
-            <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider flex items-center gap-1">
-              <Sparkles className="h-3 w-3 text-amber-500" />
-              Quick Test Credentials
-            </span>
-            <span className="text-[10px] text-blue-600 font-bold">1-Click Direct Launch</span>
-          </div>
-          <div className="grid grid-cols-2 gap-2 text-left">
-            <button
-              type="button"
-              onClick={() => handleQuickLogin('vandhana@adhiyamaan.ac.in', 'password123', 'STUDENT')}
-              className="p-2 rounded-xl bg-slate-50 hover:bg-blue-50 border border-slate-200/70 hover:border-blue-300 transition-all text-left cursor-pointer"
-            >
-              <div className="font-bold text-slate-700 text-xs flex items-center justify-between">
-                <span>🎓 Vandhana</span>
-                <span className="text-[9px] text-blue-600 bg-blue-100/60 px-1 rounded font-bold">Go →</span>
-              </div>
-              <div className="text-slate-400 font-mono text-[10px] truncate">
-                vandhana@adhiyamaan.ac.in
-              </div>
-            </button>
-            <button
-              type="button"
-              onClick={() => handleQuickLogin('6176AC21UCS143', 'password123', 'STUDENT')}
-              className="p-2 rounded-xl bg-slate-50 hover:bg-blue-50 border border-slate-200/70 hover:border-blue-300 transition-all text-left cursor-pointer"
-            >
-              <div className="font-bold text-slate-700 text-xs flex items-center justify-between">
-                <span>🎓 Student</span>
-                <span className="text-[9px] text-blue-600 bg-blue-100/60 px-1 rounded font-bold">Go →</span>
-              </div>
-              <div className="text-slate-400 font-mono text-[10px] truncate">6176AC21UCS143</div>
-            </button>
-            <button
-              type="button"
-              onClick={() => handleQuickLogin('FAC-CSE-001', 'password123', 'FACULTY')}
-              className="p-2 rounded-xl bg-slate-50 hover:bg-indigo-50 border border-slate-200/70 hover:border-indigo-300 transition-all text-left cursor-pointer"
-            >
-              <div className="font-bold text-slate-700 text-xs flex items-center justify-between">
-                <span>👨‍🏫 Faculty</span>
-                <span className="text-[9px] text-indigo-600 bg-indigo-100/60 px-1 rounded font-bold">Go →</span>
-              </div>
-              <div className="text-slate-400 font-mono text-[10px] truncate">FAC-CSE-001</div>
-            </button>
-            <button
-              type="button"
-              onClick={() => handleQuickLogin('STAFF-ELEC-001', 'password123', 'STAFF')}
-              className="p-2 rounded-xl bg-slate-50 hover:bg-amber-50 border border-slate-200/70 hover:border-amber-300 transition-all text-left cursor-pointer"
-            >
-              <div className="font-bold text-slate-700 text-xs flex items-center justify-between">
-                <span>🛠️ Technician Staff</span>
-                <span className="text-[9px] text-amber-600 bg-amber-100/60 px-1 rounded font-bold">Go →</span>
-              </div>
-              <div className="text-slate-400 font-mono text-[10px] truncate">STAFF-ELEC-001</div>
-            </button>
-            <button
-              type="button"
-              onClick={() => handleQuickLogin('ADMIN-001', 'password123', 'ADMIN')}
-              className="col-span-2 p-2 rounded-xl bg-slate-50 hover:bg-rose-50 border border-slate-200/70 hover:border-rose-300 transition-all text-left cursor-pointer"
-            >
-              <div className="font-bold text-slate-700 text-xs flex items-center justify-between">
-                <span>🛡️ Super Campus Admin</span>
-                <span className="text-[9px] text-rose-600 bg-rose-100/60 px-1.5 py-0.5 rounded font-bold">Launch Admin Center →</span>
-              </div>
-              <div className="text-slate-400 font-mono text-[10px] truncate">ADMIN-001</div>
-            </button>
-          </div>
-          <p className="text-[10px] text-slate-400 text-center mt-2.5 font-medium">
-            Password for all demo accounts:{' '}
-            <span className="font-mono font-bold text-slate-600">password123</span>
-          </p>
-        </div>
       </div>
     </div>
   );

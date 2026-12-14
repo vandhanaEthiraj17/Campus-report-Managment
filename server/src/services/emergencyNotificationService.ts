@@ -7,6 +7,7 @@ export interface ISMSDispatchLog {
   ticketId: string;
   recipientPhone: string;
   recipientRole: string;
+  channel?: 'SMS' | 'WHATSAPP';
   status: 'DELIVERED' | 'SENT' | 'QUEUED' | 'FAILED' | 'SIMULATED_DEV' | 'UNAVAILABLE_NO_GATEWAY';
   carrierMessageId: string;
   messageText: string;
@@ -127,6 +128,7 @@ export const sendSMSAlert = async (
     ticketId,
     recipientPhone: maskedPhone,
     recipientRole: recipientLabel,
+    channel: 'SMS',
     status: dispatchResult.status as any,
     carrierMessageId: dispatchResult.carrierMessageId || dispatchResult.messageId,
     messageText: message,
@@ -143,7 +145,43 @@ export const sendSMSAlert = async (
 };
 
 /**
- * Dispatches emergency SMS alerts to HOD, Coordinators, and Staff for high risk complaints
+ * Dispatches a WhatsApp alert with carrier gateway verification and privacy masking
+ */
+export const sendWhatsAppAlert = async (
+  recipientPhone: string,
+  recipientLabel: string,
+  message: string,
+  ticketId: string
+): Promise<ISMSDispatchLog> => {
+  const normalizedPhone = normalizePhoneNumber(recipientPhone);
+  const maskedPhone = maskPhoneNumber(normalizedPhone);
+  const smsProvider = getSmsProvider();
+
+  const dispatchResult = await smsProvider.sendWhatsApp(normalizedPhone, message, ticketId);
+
+  const logEntry: ISMSDispatchLog = {
+    id: dispatchResult.messageId,
+    ticketId,
+    recipientPhone: maskedPhone,
+    recipientRole: recipientLabel,
+    channel: 'WHATSAPP',
+    status: dispatchResult.status as any,
+    carrierMessageId: dispatchResult.carrierMessageId || dispatchResult.messageId,
+    messageText: message,
+    sentAt: dispatchResult.timestamp || new Date(),
+    notes: dispatchResult.notes || dispatchResult.error,
+  };
+
+  emergencyDispatchHistory.unshift(logEntry);
+  if (emergencyDispatchHistory.length > 100) {
+    emergencyDispatchHistory.pop();
+  }
+
+  return logEntry;
+};
+
+/**
+ * Dispatches emergency SMS and WhatsApp alerts to HOD, Coordinators, and Staff for high risk complaints
  */
 export const dispatchEmergencyAlert = async (
   complaint: any,
@@ -165,7 +203,7 @@ export const dispatchEmergencyAlert = async (
     timeStyle: 'short',
   });
 
-  // Standard concise emergency SMS template per requirement 3.C
+  // Standard concise emergency alert template
   const alertMessage = 
 `SMARTCAMPUS EMERGENCY ALERT
 Incident: ${complaint.ticketId}
@@ -179,12 +217,21 @@ Please check the authorized SmartCampus emergency dashboard and respond accordin
   const recipients: string[] = [];
 
   for (const contact of contacts) {
+    // 1. Cellular SMS Alert
     try {
       const log = await sendSMSAlert(contact.phone, contact.label, alertMessage, complaint.ticketId);
       logs.push(log);
-      recipients.push(contact.phone);
+      if (!recipients.includes(contact.phone)) recipients.push(contact.phone);
     } catch (sendErr) {
       console.error(`Failed to dispatch SMS to ${contact.phone}:`, sendErr);
+    }
+
+    // 2. WhatsApp Emergency Alert (if enabled or sandbox available)
+    try {
+      const waLog = await sendWhatsAppAlert(contact.phone, contact.label, alertMessage, complaint.ticketId);
+      logs.push(waLog);
+    } catch (waErr) {
+      console.warn(`WhatsApp dispatch to ${contact.phone} notice:`, waErr);
     }
   }
 

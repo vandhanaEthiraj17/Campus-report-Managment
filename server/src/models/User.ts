@@ -12,6 +12,8 @@ export interface IUser extends Document {
   role: UserRole;
   department?: string;
   phone?: string;
+  whatsappConsent?: boolean;
+  whatsappOptOut?: boolean;
   avatarUrl?: string;
   isActive: boolean;
   isEmailVerified: boolean;
@@ -36,6 +38,8 @@ const userSchema = new Schema<IUser>(
     },
     department: { type: String, trim: true },
     phone: { type: String, trim: true },
+    whatsappConsent: { type: Boolean, default: true },
+    whatsappOptOut: { type: Boolean, default: false },
     avatarUrl: { type: String },
     isActive: { type: Boolean, default: true },
     isEmailVerified: { type: Boolean, default: true },

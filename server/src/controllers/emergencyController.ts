@@ -418,6 +418,24 @@ export const handleTwilioStatusCallback = async (req: Request, res: Response): P
       }
     );
 
+    // Also update unified NotificationLog
+    try {
+      const { NotificationLog } = await import('../models/NotificationLog');
+      const unifiedStatus = mappedStatus === 'DELIVERED' ? 'DELIVERED' : mappedStatus === 'SENT' ? 'SENT' : 'FAILED';
+      await NotificationLog.updateOne(
+        { providerMessageId: MessageSid },
+        {
+          $set: {
+            status: unifiedStatus,
+            ...(unifiedStatus === 'DELIVERED' ? { deliveredAt: new Date() } : {}),
+            ...(ErrorMessage ? { failureReason: `${ErrorCode || ''}: ${ErrorMessage}` } : {}),
+          },
+        }
+      );
+    } catch (logErr) {
+      console.warn('[Twilio Callback] Failed to update NotificationLog:', logErr);
+    }
+
     res.status(200).send('<Response></Response>');
   } catch (error: any) {
     console.error('[Twilio Webhook Error]:', error);

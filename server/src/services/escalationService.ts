@@ -49,6 +49,14 @@ export const checkAndEscalateComplaints = async (): Promise<{ escalatedCount: nu
         }
       }
 
+      // Dispatch centralized SLA breach notifications (SMS, WhatsApp, NotificationLog)
+      try {
+        const { CentralNotificationService } = await import('./notificationService');
+        CentralNotificationService.onSlaBreach(complaint);
+      } catch (notifErr) {
+        console.error('Failed to dispatch central SLA breach notification:', notifErr);
+      }
+
       await complaint.save();
       count++;
     }

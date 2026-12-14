@@ -80,6 +80,8 @@ export interface IComplaint {
     roomNumber: string;
   };
   specificLocation?: string;
+  campusFacility?: string;
+  locationRoom?: string;
   reportedBy: IUser | string;
   reporterUserId?: string;
   reportedByName?: string;
@@ -509,5 +511,76 @@ export interface ISustainabilityMetrics {
   };
   resourceEfficiencyNotes: string;
 }
+
+export interface ILiveComplaintAnalytics {
+  statistics: {
+    totalComplaints: number;
+    reportedComplaints: number;
+    assignedComplaints: number;
+    inProgressComplaints: number;
+    resolvedComplaints: number;
+    closedComplaints: number;
+    reopenedComplaints: number;
+    overdueComplaints: number;
+    averageResolutionTime: number; // in hours
+  };
+  categoryDistribution: {
+    categoryName: string;
+    count: number;
+    resolvedCount: number;
+    percentage: number;
+  }[];
+  buildingDistribution: {
+    buildingName: string;
+    count: number;
+    activeCount: number;
+    resolvedCount: number;
+    isHotspot: boolean;
+  }[];
+  monthlyTrends: {
+    month: string;
+    receivedCount: number;
+    resolvedCount: number;
+  }[];
+  technicianPerformance: {
+    technicianId: string;
+    name: string;
+    department: string;
+    phone?: string;
+    assigned: number;
+    completed: number;
+    pending: number;
+    avgResolutionHours: number;
+  }[];
+  slaMonitoring: {
+    withinSLA: number;
+    approachingDeadline: number;
+    breachedSLA: number;
+  };
+  generatedAt: string;
+}
+
+export interface INotificationHistoryItem {
+  _id: string;
+  notificationId: string;
+  ticketId?: string;
+  channel: 'SMS' | 'WHATSAPP' | 'IN_APP';
+  recipientPhone?: string;
+  recipientPhoneMasked?: string;
+  recipientName?: string;
+  recipientRole?: string;
+  messageType: string;
+  messageBody: string;
+  provider: string;
+  providerMessageId?: string;
+  status: 'PENDING' | 'SENT' | 'DELIVERED' | 'FAILED' | 'SIMULATED';
+  failureReason?: string;
+  attempts: number;
+  lastAttemptAt: string;
+  sentAt?: string;
+  deliveredAt?: string;
+  createdAt: string;
+}
+
 
 

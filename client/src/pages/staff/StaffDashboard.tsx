@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import api from '../../services/api';
 import type { IComplaint, IRecommendation } from '../../types/index';
 import { ComplaintCard } from '../../components/complaints/ComplaintCard';
@@ -12,7 +13,8 @@ export const StaffDashboard: React.FC = () => {
   const [complaints, setComplaints] = useState<IComplaint[]>([]);
   const [recommendations, setRecommendations] = useState<IRecommendation[]>([]);
   const [isLoading, setIsLoading] = useState(true);
-  const [activeTab, setActiveTab] = useState<'assigned' | 'in_progress' | 'resolved' | 'all' | 'recommendations'>('assigned');
+  type StaffTab = 'assigned' | 'in_progress' | 'resolved' | 'all' | 'recommendations';
+  const [activeTab, setActiveTab] = useState<StaffTab>('assigned');
 
   const [selectedComplaintId, setSelectedComplaintId] = useState<string | null>(null);
   const [filterType, setFilterType] = useState<'all' | 'named' | 'anonymous'>('all');
@@ -20,6 +22,24 @@ export const StaffDashboard: React.FC = () => {
   const [dismissTargetRec, setDismissTargetRec] = useState<IRecommendation | null>(null);
   const [dismissReason, setDismissReason] = useState('');
   const [showDismissModal, setShowDismissModal] = useState(false);
+
+  useEffect(() => {
+    if (!showDismissModal) return;
+    const originalOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setShowDismissModal(false);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+
+    return () => {
+      document.body.style.overflow = originalOverflow;
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [showDismissModal]);
 
   const fetchStaffTasks = async () => {
     setIsLoading(true);
@@ -44,6 +64,36 @@ export const StaffDashboard: React.FC = () => {
   useEffect(() => {
     fetchStaffTasks();
   }, [filterType]);
+
+  // Synchronize active tab with URL query parameter
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const tabParam = params.get('tab') as StaffTab | null;
+    if (tabParam && ['assigned', 'in_progress', 'resolved', 'all', 'recommendations'].includes(tabParam)) {
+      setActiveTab(tabParam);
+    }
+  }, []);
+
+  useEffect(() => {
+    const handlePopState = () => {
+      const params = new URLSearchParams(window.location.search);
+      const tabParam = params.get('tab') as StaffTab | null;
+      if (tabParam && ['assigned', 'in_progress', 'resolved', 'all', 'recommendations'].includes(tabParam)) {
+        setActiveTab(tabParam);
+      } else {
+        setActiveTab('assigned');
+      }
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
+
+  const handleSelectTab = (tab: StaffTab) => {
+    setActiveTab(tab);
+    const url = new URL(window.location.href);
+    url.searchParams.set('tab', tab);
+    window.history.pushState({}, '', url.toString());
+  };
 
   // Real-time task dispatch updates via Socket.IO
   useEffect(() => {
@@ -177,10 +227,14 @@ export const StaffDashboard: React.FC = () => {
         </div>
       </div>
 
-      {/* Kanban Tab Bar */}
-      <div className="flex rounded-xl bg-slate-100 p-1 border border-slate-200 gap-1 overflow-x-auto">
+      {/* Kanban Tab Bar (Clickable Filter Navigation) */}
+      <div className="flex rounded-xl bg-slate-100 p-1 border border-slate-200 gap-1 overflow-x-auto" role="tablist" aria-label="Staff Tasks Navigation">
         <button
-          onClick={() => setActiveTab('assigned')}
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'assigned'}
+          aria-label={`New Assigned tasks: ${assignedList.length} tickets`}
+          onClick={() => handleSelectTab('assigned')}
           className={`flex-1 py-3 px-4 rounded-xl text-xs font-bold flex items-center justify-center gap-2 transition-all min-w-[140px] cursor-pointer ${
             activeTab === 'assigned' ? 'bg-purple-600 text-white shadow-md' : 'text-slate-500 hover:text-slate-800'
           }`}
@@ -191,7 +245,11 @@ export const StaffDashboard: React.FC = () => {
         </button>
 
         <button
-          onClick={() => setActiveTab('in_progress')}
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'in_progress'}
+          aria-label={`In Progress tasks: ${inProgressList.length} tickets`}
+          onClick={() => handleSelectTab('in_progress')}
           className={`flex-1 py-3 px-4 rounded-xl text-xs font-bold flex items-center justify-center gap-2 transition-all min-w-[140px] cursor-pointer ${
             activeTab === 'in_progress' ? 'bg-amber-600 text-white shadow-md' : 'text-slate-500 hover:text-slate-800'
           }`}
@@ -202,7 +260,11 @@ export const StaffDashboard: React.FC = () => {
         </button>
 
         <button
-          onClick={() => setActiveTab('resolved')}
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'resolved'}
+          aria-label={`Pending Verification tasks: ${resolvedList.length} tickets`}
+          onClick={() => handleSelectTab('resolved')}
           className={`flex-1 py-3 px-4 rounded-xl text-xs font-bold flex items-center justify-center gap-2 transition-all min-w-[140px] cursor-pointer ${
             activeTab === 'resolved' ? 'bg-teal-600 text-white shadow-md' : 'text-slate-500 hover:text-slate-800'
           }`}
@@ -213,7 +275,11 @@ export const StaffDashboard: React.FC = () => {
         </button>
 
         <button
-          onClick={() => setActiveTab('all')}
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'all'}
+          aria-label={`All Tasks: ${complaints.length} tickets`}
+          onClick={() => handleSelectTab('all')}
           className={`flex-1 py-3 px-4 rounded-xl text-xs font-bold flex items-center justify-center gap-2 transition-all min-w-[140px] cursor-pointer ${
             activeTab === 'all' ? 'bg-slate-300 text-slate-850 shadow-md font-extrabold' : 'text-slate-500 hover:text-slate-800'
           }`}
@@ -224,7 +290,11 @@ export const StaffDashboard: React.FC = () => {
         </button>
 
         <button
-          onClick={() => setActiveTab('recommendations')}
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'recommendations'}
+          aria-label={`Department Recommendations: ${recommendations.length} items`}
+          onClick={() => handleSelectTab('recommendations')}
           className={`flex-1 py-3 px-4 rounded-xl text-xs font-bold flex items-center justify-center gap-2 transition-all min-w-[170px] cursor-pointer ${
             activeTab === 'recommendations' ? 'bg-indigo-600 text-white shadow-md' : 'text-slate-500 hover:text-slate-800'
           }`}
@@ -400,12 +470,22 @@ export const StaffDashboard: React.FC = () => {
       )}
 
       {/* Dismissal Reason Modal for Staff */}
-      {showDismissModal && dismissTargetRec && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm overflow-y-auto">
-          <div className="glass-card rounded-2xl border border-slate-200 w-full max-w-md overflow-hidden shadow-2xl p-6 space-y-4">
+      {showDismissModal && dismissTargetRec && createPortal(
+        <div 
+          className="fixed inset-0 z-[9999] flex items-center justify-center p-4 bg-black/75 backdrop-blur-md overflow-y-auto animate-in fade-in duration-200"
+          onClick={() => setShowDismissModal(false)}
+        >
+          <div 
+            className="glass-card rounded-2xl border border-slate-200 w-full max-w-md overflow-hidden shadow-2xl p-6 space-y-4 bg-white relative z-10"
+            onClick={(e) => e.stopPropagation()}
+          >
             <div className="flex items-center justify-between border-b border-slate-100 pb-2">
               <h3 className="font-bold text-sm text-slate-800">Dismiss Recommendation</h3>
-              <button onClick={() => setShowDismissModal(false)} className="text-slate-400 hover:text-slate-700">
+              <button 
+                onClick={() => setShowDismissModal(false)} 
+                className="text-slate-400 hover:text-slate-700 p-1 rounded-lg hover:bg-slate-100 cursor-pointer transition"
+                aria-label="Close"
+              >
                 <X className="h-4 w-4" />
               </button>
             </div>
@@ -425,20 +505,21 @@ export const StaffDashboard: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setShowDismissModal(false)}
-                  className="px-3 py-1.5 rounded-lg text-slate-600 hover:bg-slate-100 font-bold"
+                  className="px-3 py-1.5 rounded-lg text-slate-600 hover:bg-slate-100 font-bold cursor-pointer transition"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  className="px-3 py-1.5 rounded-lg bg-rose-600 text-white font-bold"
+                  className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-bold cursor-pointer transition shadow-md"
                 >
                   Confirm Dismissal
                 </button>
               </div>
             </form>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* Detail & Action Modal */}
